@@ -9,8 +9,8 @@ Peak positions drift during a file by a sizeable fraction of the peak width, so 
 shape is collected from short blocks of spectra, each centred on the position found
 in that block, and never from a whole-file average.
 
-The spectra should be baseline-corrected for the far tails of the shape to be right;
-for peaks that are hundreds of times higher than the baseline the effect is small.
+The baseline is subtracted from each block before its profiles are taken, so that
+the far tails of the shape are not raised by it.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from fairtof.baseline import measure_baseline
 from fairtof.masscal import calibrate_spectrum, Calibration
 
 GAUSSIAN_AREA_PER_HEIGHT = np.sqrt(np.pi / np.log(2.0)) / 2.0  # 1.0645, in units of FWHM
@@ -138,6 +139,7 @@ def measure_peak_shape(raw, masses, block=10, model="power", search_ppm=300.0, g
         mean = raw.spectra(start, min(start + block, raw.n_spectra)).mean(axis=0, dtype=float)
         result = calibrate_spectrum(mean, masses, first_guess, model, search_ppm)
         cal = result.calibration
+        mean = mean - measure_baseline(mean, cal).spectrum(len(mean))
         for i, (position, fwhm) in enumerate(zip(result.bins, result.fwhm_bins)):
             if not np.isfinite(position):
                 continue
