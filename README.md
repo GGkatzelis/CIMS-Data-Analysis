@@ -1,8 +1,7 @@
 # FAIRTOF
 
 Python toolchain for processing CIMS / PTR-ToF-MS data, from raw spectra to counts
-per second per chemical formula. Early development; see
-[docs/PROJECT_NOTES.md](docs/PROJECT_NOTES.md) for goals, decisions and the plan.
+per second per chemical formula. Early development; no licence has been chosen yet.
 
 ## Layout
 

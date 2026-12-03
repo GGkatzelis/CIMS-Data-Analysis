@@ -4,3 +4,6 @@ __pycache__/
 .venv/
 build/
 dist/
+
+# Internal working notes (paths, names, unpublished results): kept local, not published
+docs/PROJECT_NOTES.md
