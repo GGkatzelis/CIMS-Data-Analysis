@@ -160,3 +160,21 @@ def write_peak_checks(path, checks):
                           f"{c.inflation:.2f}", c.neighbour, "" if np.isnan(c.correlation) else f"{c.correlation:.2f}",
                           "; ".join(c.remarks)])
     return Path(path)
+
+
+def write_evaluation(path, evaluation):
+    """Write the per-peak numbers of `evaluation.evaluate` as a CSV file."""
+    def number(value, pattern):
+        return "" if np.isnan(value) else format(value, pattern)
+
+    with open(path, "w", newline="", encoding="utf-8") as stream:
+        out = csv.writer(stream)
+        out.writerow(["name", "mass", "mean_cps", "separation_fwhm", "position_measured", "mass_error_ppm", "resolution_measured",
+                      "resolution_assumed", "share_not_reproduced", "share_net_left_over", "baseline_share",
+                      "scatter_over_uncertainty"])
+        for p in evaluation.peaks:
+            out.writerow([p.name, f"{p.mass:.5f}", f"{p.mean_cps:.4g}", f"{p.separation:.2f}", "yes" if p.independent else "no",
+                          number(p.mass_error_ppm, ".1f"), number(p.resolution, ".0f"), f"{p.resolution_assumed:.0f}",
+                          number(p.misfit, ".3f"), number(p.leftover, "+.3f"), number(p.baseline_share, ".3g"),
+                          number(p.noise_ratio, ".2f")])
+    return Path(path)

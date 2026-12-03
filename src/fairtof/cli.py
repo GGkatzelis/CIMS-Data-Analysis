@@ -34,7 +34,7 @@ def _process(arguments):
             print(f"{raw_path.name}: result exists, skipped")
             continue
         try:
-            done = process_file(raw_path, config, arguments.output)
+            done = process_file(raw_path, config, arguments.output, True if arguments.report else None)
         except Exception as problem:  # one bad file must not stop an unattended run
             failed += 1
             print(f"{raw_path.name}: FAILED: {type(problem).__name__}: {problem}", file=sys.stderr)
@@ -42,6 +42,9 @@ def _process(arguments):
         print(f"{raw_path.name}: {done.n_spectra} spectra, {done.n_peaks} peaks, {done.seconds:.0f} s; "
               f"calibration within {done.worst_calibration_ppm:.1f} ppm; {done.n_doubtful} doubtful peaks, "
               f"{done.n_unexplained} places with unexplained signal -> {done.result}")
+        for check in done.checks:
+            if check.passed is False:
+                print(f"  look at: {check.step}: {check.question} {check.result} (limit {check.limit})")
     return 1 if failed else 0
 
 
@@ -67,6 +70,7 @@ def main(argv=None):
     process.add_argument("raw", nargs="+", help="raw files; wildcards allowed")
     process.add_argument("-o", "--output", help="folder for the results (default: from the settings, else next to each raw file)")
     process.add_argument("--skip-existing", action="store_true", help="leave out raw files whose result file exists")
+    process.add_argument("--report", action="store_true", help="also write a quality report with figures (needs matplotlib)")
     process.set_defaults(run=_process)
 
     peaks = commands.add_parser("peaks", help="show the peak list a settings file leads to, with notes on the table")

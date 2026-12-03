@@ -88,6 +88,15 @@ def test_process_writes_result_and_review(folder, capsys):
     assert "not detected" in (folder / "2023.01.01-00h00m00s.fairtof.peak_checks.csv").read_text(encoding="utf-8")
 
 
+def test_report_and_evaluation_files(folder, tmp_path):
+    pytest.importorskip("matplotlib")
+    assert main(["process", str(folder / "settings.toml"), str(folder / "*.h5"), "-o", str(tmp_path), "--report"]) == 0
+    report = (tmp_path / "2023.01.01-00h00m00s.fairtof.report.html").read_text(encoding="utf-8")
+    assert report.count("data:image/png;base64,") >= 9 and "Mass calibration" in report and "Baseline" in report
+    rows = (tmp_path / "2023.01.01-00h00m00s.fairtof.evaluation.csv").read_text(encoding="utf-8").strip().splitlines()
+    assert len(rows) == 9 and rows[0].startswith("name,mass,mean_cps")
+
+
 def test_skip_existing_output_folder_and_failures(folder, tmp_path, capsys):
     assert main(["process", str(folder / "settings.toml"), str(folder / "*.h5"), "--skip-existing"]) == 0
     assert "skipped" in capsys.readouterr().out
@@ -103,7 +112,7 @@ def test_peaks_command_and_settings_errors(folder, tmp_path, capsys):
     out = capsys.readouterr().out
     assert "8 peaks" in out and "1 table rows switched off" in out and "Toluene_93" in out
     config = load_config(folder / "settings.toml")
-    assert config.block == 5 and config.shape_ions == ("H3[18O]+", "C3H7O+", "C6H4Cl3+") and config.review
+    assert config.block == 5 and config.shape_ions == ("H3[18O]+", "C3H7O+", "C6H4Cl3+") and config.review and not config.report
     for wrong, message in [
         (SETTINGS.replace("block = 5", "blok = 5"), "unknown setting"),
         (SETTINGS.replace('"H3[18O]+", "C3H7O+", "C6H4Cl3+"]', '"C7H9+"]'), "must be one or more of the"),

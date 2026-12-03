@@ -211,9 +211,13 @@ class FileFit:
     peak_shape : the `peakshape.PeakShapeResult` used.
     calibration_residual_ppm : residuals of the calibrant ions, array (n_blocks, n_calibrants).
     mean_spectrum, mean_baseline, mean_model : file averages per bin of the data, the
-        baseline and the fitted peaks (isotope peaks included), for `diagnostics`.
-        The bin axis drifts a little during a file, which blurs them slightly.
-    calibration : the `masscal.Calibration` of the middle block, to read those averages against m/z.
+        baseline and the fitted peaks (isotope peaks included). The bin axis drifts
+        during a file; each block is shifted onto the bin axis of the first block
+        before averaging, so the averages are as sharp as single spectra.
+    calibration : the `masscal.Calibration` of the first block, to read those averages against m/z.
+    calibrant_masses : m/z of the calibration ions (columns of ``calibration_residual_ppm``).
+    block_start : index of the first spectrum of each block.
+    baseline_masses, baseline_nodes : baseline per bin at fixed m/z, array (n_blocks, n_nodes).
     counts_to_cps, units_per_ion : copied from the raw file.
     """
 
@@ -231,6 +235,10 @@ class FileFit:
     calibration: Calibration
     counts_to_cps: float
     units_per_ion: float
+    calibrant_masses: np.ndarray
+    block_start: np.ndarray
+    baseline_masses: np.ndarray
+    baseline_nodes: np.ndarray
 
 
 def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=None, block=10, model="power",
@@ -253,14 +261,17 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
     first_guess = Calibration(*raw.instrument_calibration())
     cps = np.full((raw.n_spectra, len(masses)), np.nan)
     sigma = np.full_like(cps, np.nan)
-    separation, inflation, residual, calibrations = [], [], [], []
+    separation, inflation, residual, starts, nodes = [], [], [], [], []
     total, total_baseline, total_model = (np.zeros(raw.n_samples) for _ in range(3))
+    bins = np.arange(raw.n_samples, dtype=float)
+    reference = reference_masses = node_masses = None
     for start in range(0, raw.n_spectra, block):
         stop = min(start + block, raw.n_spectra)
         spectra = raw.spectra(start, stop).astype(float)
         mean = spectra.mean(axis=0)
         calibrated = calibrate_spectrum(mean, calibrant_masses, first_guess, model, search_ppm)
-        baseline = measure_baseline(mean, calibrated.calibration).spectrum(raw.n_samples)
+        nodes_here = measure_baseline(mean, calibrated.calibration)
+        baseline = nodes_here.spectrum(raw.n_samples)
         fitter = PeakFitter(masses, calibrated.calibration, peak_shape.model, raw.n_samples, half_window, isotope_peaks)
         areas, area_sigma = fitter.fit(spectra, baseline, raw.units_per_ion)
         cps[start:stop] = areas * raw.counts_to_cps
@@ -268,11 +279,19 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
         separation.append(fitter.separation)
         inflation.append(fitter.inflation)
         residual.append(calibrated.residual_ppm)
-        calibrations.append(calibrated.calibration)
-        total += spectra.sum(axis=0)
-        total_baseline += baseline * len(spectra)
-        total_model += fitter.model(areas.mean(axis=0)) * len(spectra)
+        starts.append(start)
+        if reference is None:
+            reference, node_masses = calibrated.calibration, nodes_here.masses
+            reference_masses = reference.mass(bins)
+        nodes.append(np.interp(node_masses, nodes_here.masses, nodes_here.values))
+        # Where on this block's bin axis the m/z of each reference bin lies.
+        position = np.asarray(calibrated.calibration.bin(reference_masses), dtype=float)
+        position = np.where(np.isfinite(position), position, bins)
+        weight = len(spectra)
+        for target, values in ((total, mean), (total_baseline, baseline), (total_model, fitter.model(areas.mean(axis=0)))):
+            target += weight * np.interp(position, bins, values)
     n = raw.n_spectra
     return FileFit(raw.time, masses, cps, sigma, np.median(separation, axis=0), np.median(inflation, axis=0),
                    peak_shape, np.array(residual), total / n, total_baseline / n, total_model / n,
-                   calibrations[len(calibrations) // 2], raw.counts_to_cps, raw.units_per_ion)
+                   reference, raw.counts_to_cps, raw.units_per_ion, calibrant_masses, np.array(starts),
+                   np.asarray(node_masses), np.array(nodes))

@@ -20,7 +20,7 @@ _ALLOWED = {
     "calibration": {"ions", "model", "search_ppm", "block"},
     "peak_shape": {"ions"},
     "fit": {"half_window", "isotope_threshold"},
-    "output": {"directory", "review"},
+    "output": {"directory", "review", "report"},
 }
 
 
@@ -44,6 +44,7 @@ class Config:
     isotope_threshold: float
     output_directory: Path | None
     review: bool
+    report: bool
 
 
 def load_config(path):
@@ -112,4 +113,5 @@ def load_config(path):
         search_ppm=float(get("calibration", "search_ppm", 300.0)), block=block, shape_ions=shape_ions,
         half_window=float(get("fit", "half_window", 4.0)), isotope_threshold=float(get("fit", "isotope_threshold", 1e-4)),
         output_directory=directory, review=bool(get("output", "review", True)),
+        report=bool(get("output", "report", False)),
     )

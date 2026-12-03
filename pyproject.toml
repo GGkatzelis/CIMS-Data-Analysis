@@ -15,7 +15,8 @@ dependencies = ["numpy>=1.26", "scipy>=1.11", "h5py>=3.9", "netCDF4>=1.6"]
 fairtof = "fairtof.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+report = ["matplotlib>=3.8"]
+dev = ["pytest>=8", "matplotlib>=3.8"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

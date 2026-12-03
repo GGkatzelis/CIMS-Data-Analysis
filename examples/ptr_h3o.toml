@@ -31,4 +31,5 @@ isotope_threshold = 1e-4      # isotope peaks down to this fraction of their mai
 
 [output]
 # directory = "results"       # default: next to each raw file
-review = true                 # also write the lists of unexplained signal and doubtful peaks
+review = true                 # also write the lists of unexplained signal, doubtful peaks and quality numbers
+report = false                # also write a quality report with figures (needs matplotlib)

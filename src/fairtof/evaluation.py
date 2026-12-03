@@ -1,0 +1,353 @@
+"""Evaluation of a fitted file: how well did each step of the processing work?
+
+Everything here is computed from the file itself, without a reference result:
+
+* mass calibration: residuals of the calibration ions, and - as an independent
+  test - the measured position of strong, well separated peaks that were not used
+  for the calibration, against the mass of their formula;
+* peak shape and resolution: the measured width of the same peaks against the
+  width the fit assumed;
+* peak fit: how much of the signal around each peak and in each unit-mass interval
+  the fitted peaks do not reproduce;
+* baseline: the mean signal in the peak-free windows against the baseline, and how
+  the baseline changes during the file;
+* uncertainties: the scatter of each time series against its counting uncertainty;
+* isotopes: the ratio of listed isotope peaks against natural abundance.
+
+`evaluate` returns the numbers and a short list of checks against limits. The
+limits are first choices and are meant to be changed with experience.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from fairtof.baseline import DEFAULT_WINDOW
+from fairtof.masscal import peak_position
+from fairtof.peaklist import _abundance, _composition, ion_mass
+
+# Limits of the checks in `evaluate`. First choices, to be reviewed.
+LIMITS = {
+    "calibration_ppm": 10.0,  # 95 % of the calibration residuals within this
+    "mass_error_ppm": 10.0,  # 90 % of the independent peaks within this
+    "mass_trend_ppm": 5.0,  # median mass error of the independent peaks within this
+    "resolution_deviation": 0.10,  # median |measured / assumed - 1| of the independent peaks
+    "misfit": 0.05,  # signal-weighted share of the signal that the fit does not reproduce
+    "baseline_excess": 0.10,  # median relative difference of peak-free signal and baseline
+    "noise_ratio": (0.8, 1.3),  # median scatter / counting uncertainty
+    "isotope_ratio": 0.05,  # deviation of an isotope ratio from natural abundance
+}
+
+
+@dataclass(frozen=True)
+class PeakEvaluation:
+    """Quality numbers of one peak (nan where they cannot be given).
+
+    mean_cps : file average.
+    separation : distance to the nearest listed peak in FWHM.
+    independent : strong and well separated, so position and width could be measured.
+    mass_error_ppm : measured position minus listed mass (independent peaks only).
+    resolution, resolution_assumed : measured m/FWHM and the one used in the fit.
+    misfit : share of the signal within 1.5 FWHM that the fit does not reproduce,
+        beyond what counting noise explains (sum of absolute differences).
+    leftover : net difference data minus fit in the same range, as a share of the signal.
+    baseline_share : baseline under the peak relative to the signal in the same range.
+    noise_ratio : scatter of the time series (from differences of neighbouring
+        points) divided by the counting uncertainty; about 1 if the uncertainty is right.
+    """
+
+    name: str
+    mass: float
+    mean_cps: float
+    separation: float
+    independent: bool
+    mass_error_ppm: float
+    resolution: float
+    resolution_assumed: float
+    misfit: float
+    leftover: float
+    baseline_share: float
+    noise_ratio: float
+
+
+@dataclass(frozen=True)
+class IsotopeRatio:
+    """Ratio of two listed peaks that are the same ion with different isotopes."""
+
+    light: str
+    heavy: str
+    measured: float
+    uncertainty: float
+    expected: float
+
+
+@dataclass(frozen=True)
+class Check:
+    """One line of the summary: what was tested, the result and whether it is within the limit."""
+
+    step: str
+    question: str
+    result: str
+    limit: str
+    passed: bool | None  # None: could not be tested
+
+
+@dataclass(frozen=True)
+class Evaluation:
+    """Result of `evaluate`.
+
+    peaks : one `PeakEvaluation` per peak.
+    unit_mass, unit_signal, unit_misfit, unit_leftover, unit_listed : per whole-number
+        m/z with significant signal: the signal (cps), the shares the fit does not
+        reproduce, and whether the peak list has a peak there at all.
+    node_mass, node_baseline, node_excess, node_expected, node_clean : per baseline
+        window: m/z, baseline (cps per bin), relative difference between the mean
+        signal and the baseline, the scatter of that difference expected from
+        counting, and whether the window is free of fitted peaks.
+    baseline_change : per baseline window, (95th - 5th percentile) / median over the file.
+    isotope_ratios : list of `IsotopeRatio`.
+    checks : list of `Check`.
+    """
+
+    peaks: list
+    unit_mass: np.ndarray
+    unit_signal: np.ndarray
+    unit_misfit: np.ndarray
+    unit_leftover: np.ndarray
+    unit_listed: np.ndarray
+    node_mass: np.ndarray
+    node_baseline: np.ndarray
+    node_excess: np.ndarray
+    node_expected: np.ndarray
+    node_clean: np.ndarray
+    baseline_change: np.ndarray
+    isotope_ratios: list
+    checks: list
+
+
+class _Sums:
+    """Sums over ranges of bins of the file-average spectrum, its fit and its noise."""
+
+    def __init__(self, fit):
+        signal = fit.mean_spectrum - fit.mean_baseline
+        residual = signal - fit.mean_model
+        variance = np.clip(fit.mean_model + fit.mean_baseline, 0.0, None) * fit.units_per_ion / len(fit.time)
+
+        def running(values):
+            return np.concatenate(([0.0], np.cumsum(values)))
+
+        self.n = len(signal)
+        self.signal, self.residual, self.absolute = running(signal), running(residual), running(np.abs(residual))
+        self.noise_absolute = running(np.sqrt(2.0 / np.pi * variance))  # mean |deviation| of a normal variable
+        self.variance, self.baseline, self.model = running(variance), running(fit.mean_baseline), running(fit.mean_model)
+
+    def edges(self, low, high):
+        low = np.clip(np.rint(np.nan_to_num(low, nan=0.0)).astype(int), 0, self.n)
+        high = np.clip(np.rint(np.nan_to_num(high, nan=0.0)).astype(int), 0, self.n)
+        return low, np.maximum(high, low)
+
+    def quality(self, low, high, significance=10.0):
+        """Return (signal, misfit, leftover, baseline) for bin ranges; shares are nan without significant signal."""
+        a, b = self.edges(low, high)
+        signal = self.signal[b] - self.signal[a]
+        ok = signal > significance * np.sqrt(self.variance[b] - self.variance[a])
+        safe = np.where(ok, signal, 1.0)
+        misfit = np.clip((self.absolute[b] - self.absolute[a]) - (self.noise_absolute[b] - self.noise_absolute[a]), 0.0, None)
+        leftover = self.residual[b] - self.residual[a]
+        return (signal, np.where(ok, misfit / safe, np.nan), np.where(ok, leftover / safe, np.nan),
+                self.baseline[b] - self.baseline[a])
+
+
+def _noise_ratio(cps, sigma):
+    """Scatter of each time series, from differences of neighbouring points, over its counting uncertainty."""
+    difference = np.diff(cps, axis=0)
+    scatter = 1.4826 * np.nanmedian(np.abs(difference - np.nanmedian(difference, axis=0)), axis=0) / np.sqrt(2.0)
+    typical = np.nanmedian(sigma, axis=0)
+    return np.where(typical > 0, scatter / np.where(typical > 0, typical, 1.0), np.nan)
+
+
+def isotope_ratios(fit, peak_list, significance=10.0):
+    """Compare listed peaks that are the same ion with different isotopes with natural abundance."""
+    mean = np.nanmean(fit.cps, axis=0)
+    mean_sigma = np.sqrt(np.nansum(fit.sigma**2, axis=0)) / np.maximum(np.isfinite(fit.sigma).sum(axis=0), 1)
+    families = {}
+    for index, peak in enumerate(peak_list.peaks):
+        try:
+            if abs(ion_mass(peak.formula) / peak.mass - 1.0) > 1e-6:
+                continue
+            totals, heavy, charge = _composition(peak.formula)
+        except ValueError:
+            continue
+        if mean[index] > significance * mean_sigma[index]:
+            families.setdefault((tuple(sorted(totals.items())), charge), []).append((index, _abundance(totals, heavy)))
+    ratios = []
+    for members in families.values():
+        (first, first_abundance), others = members[0], members[1:]
+        for index, abundance in others:
+            measured = mean[index] / mean[first]
+            uncertainty = measured * np.hypot(mean_sigma[index] / mean[index], mean_sigma[first] / mean[first])
+            ratios.append(IsotopeRatio(peak_list.peaks[first].name, peak_list.peaks[index].name, float(measured),
+                                       float(uncertainty), float(abundance / first_abundance)))
+    return ratios
+
+
+def evaluate(fit, peak_list, min_cps=5.0, min_separation=3.0, exclude_ppm=1.0, isotope_threshold=1e-4):
+    """Evaluate a `fit.FileFit` made with ``peak_list``; return an `Evaluation`.
+
+    Position and width are measured for "independent" peaks: file average of at
+    least ``min_cps``, at least ``min_separation`` FWHM from the nearest listed peak,
+    no isotope peak of another ion of more than 2 % of their size within that
+    distance, and not a calibration ion (within ``exclude_ppm``). A neighbour that
+    is missing from the peak list is not excluded: it shows as a mass error.
+    """
+    cal, shape_model, sums = fit.calibration, fit.peak_shape.model, _Sums(fit)
+    masses, names = fit.masses, peak_list.names
+    mean = np.nanmean(fit.cps, axis=0)
+    resolution_assumed = np.asarray(shape_model.resolution(masses), dtype=float)
+    fwhm = masses / resolution_assumed
+    centre = np.asarray(cal.bin(masses), dtype=float)
+    fwhm_bins = np.asarray(cal.bin(masses + fwhm / 2.0) - cal.bin(masses - fwhm / 2.0), dtype=float)
+
+    signal, misfit, leftover, under = sums.quality(cal.bin(masses - 1.5 * fwhm), cal.bin(masses + 1.5 * fwhm))
+    noise = _noise_ratio(fit.cps, fit.sigma)
+    is_calibrant = np.array([np.any(np.abs(fit.calibrant_masses / mass - 1.0) * 1e6 <= exclude_ppm) for mass in masses])
+    independent = (mean >= min_cps) & (fit.separation >= min_separation) & ~is_calibrant
+    for parent, satellites in enumerate(peak_list.isotope_peaks(isotope_threshold)):
+        for mass, ratio in satellites:
+            near = np.abs(masses - mass) < min_separation * fwhm
+            near[parent] = False
+            independent &= ~(near & (ratio * mean[parent] > 0.02 * mean))
+    net = fit.mean_spectrum - fit.mean_baseline
+    peaks = []
+    for k, mass in enumerate(masses):
+        error = measured = np.nan
+        if independent[k]:
+            position, width = peak_position(net, centre[k], 0.5 * fwhm_bins[k])
+            if np.isfinite(position):
+                error = (float(cal.mass(position)) / mass - 1.0) * 1e6
+                measured = mass / float(cal.mass(position + width / 2.0) - cal.mass(position - width / 2.0))
+        peaks.append(PeakEvaluation(
+            names[k], float(mass), float(mean[k]), float(fit.separation[k]), bool(independent[k] and np.isfinite(error)),
+            float(error), float(measured), float(resolution_assumed[k]), float(misfit[k]), float(leftover[k]),
+            float(under[k] / signal[k]) if signal[k] > 0 else np.nan, float(noise[k])))
+
+    # Per whole-number m/z: everything between 0.2 below and 0.4 above it (the rest is baseline window).
+    nominal = np.arange(int(np.ceil(masses.min())) - 1, int(np.floor(masses.max())) + 2, dtype=float)
+    nominal = nominal[nominal >= 1]
+    unit_signal, unit_misfit, unit_leftover, _ = sums.quality(cal.bin(nominal - 0.2), cal.bin(nominal + DEFAULT_WINDOW[0]))
+    keep = np.isfinite(unit_misfit)
+    listed = np.array([np.any((masses >= m - 0.2) & (masses < m + DEFAULT_WINDOW[0])) for m in nominal], dtype=bool)
+
+    # Baseline windows: mean signal against baseline; only windows without fitted peaks are a fair test.
+    low, high = sums.edges(cal.bin(fit.baseline_masses - np.mean(DEFAULT_WINDOW) + DEFAULT_WINDOW[0]),
+                           cal.bin(fit.baseline_masses - np.mean(DEFAULT_WINDOW) + DEFAULT_WINDOW[1]))
+    width = np.maximum(high - low, 1)
+    baseline_sum = sums.baseline[high] - sums.baseline[low]
+    usable = baseline_sum > 0
+    safe = np.where(usable, baseline_sum, 1.0)
+    excess = np.where(usable, (sums.signal[high] - sums.signal[low]) / safe, np.nan)
+    expected = np.where(usable, np.sqrt(sums.variance[high] - sums.variance[low]) / safe, np.nan)
+    clean = usable & ((sums.model[high] - sums.model[low]) < 0.02 * safe)
+    typical = np.median(fit.baseline_nodes, axis=0)
+    spread = np.percentile(fit.baseline_nodes, 95, axis=0) - np.percentile(fit.baseline_nodes, 5, axis=0)
+    change = np.where(typical > 0, spread / np.where(typical > 0, typical, 1.0), np.nan)
+
+    ratios = isotope_ratios(fit, peak_list)
+    result = Evaluation(peaks, nominal[keep], unit_signal[keep] * fit.counts_to_cps, unit_misfit[keep], unit_leftover[keep], listed[keep],
+                        fit.baseline_masses, baseline_sum / width * fit.counts_to_cps, excess, expected, clean, change,
+                        ratios, [])
+    result.checks.extend(_checks(fit, result))
+    return result
+
+
+def _checks(fit, ev):
+    """Summarise an `Evaluation` as a list of `Check`."""
+    checks = []
+
+    def add(step, question, value, text, limit_text, passed):
+        checks.append(Check(step, question, text if np.all(np.isfinite(value)) else "could not be tested", limit_text,
+                            bool(passed) if np.all(np.isfinite(value)) else None))
+
+    residual = np.abs(fit.calibration_residual_ppm)
+    p95 = np.nanpercentile(residual, 95) if np.any(np.isfinite(residual)) else np.nan
+    limit = LIMITS["calibration_ppm"]
+    add("Mass calibration", "Do the calibration ions lie on the fitted mass axis?", p95,
+        f"95 % of residuals within {p95:.1f} ppm (largest {np.nanmax(residual):.1f} ppm)", f"{limit:g} ppm", p95 <= limit)
+    failed = int(np.sum(~np.all(np.isfinite(fit.calibration_residual_ppm), axis=1)))
+    add("Mass calibration", "Was every block of spectra calibrated?", failed,
+        f"{failed} of {len(fit.block_start)} blocks without calibration", "0", failed == 0)
+
+    free = [p for p in ev.peaks if p.independent]
+    errors = np.array([p.mass_error_ppm for p in free])
+    if len(free) >= 3:
+        limit = LIMITS["mass_error_ppm"]
+        off = [p for p in free if abs(p.mass_error_ppm) > limit]
+        names = ", ".join(f"{p.name} ({p.mass_error_ppm:+.0f} ppm)" for p in off)
+        add("Mass assignment", f"Do strong, separate peaks that were not used for calibration ({len(free)}) sit at the mass of their formula?",
+            len(off), f"{len(free) - len(off)} within {limit:g} ppm" + (f"; outside: {names}" if off else ""), "all", not off)
+        middle, limit = (np.median(errors) if len(free) >= 5 else np.nan), LIMITS["mass_trend_ppm"]  # too few say little
+        add("Mass assignment", "Is the mass axis free of an overall shift (median error of those peaks)?", middle,
+            f"{middle:+.1f} ppm", f"within {limit:g} ppm of zero", abs(middle) <= limit)
+        deviation = np.nanmedian(np.abs(np.array([p.resolution / p.resolution_assumed for p in free]) - 1.0))
+        limit = LIMITS["resolution_deviation"]
+        add("Peak shape", "Do the same peaks have the width the fit assumed?", deviation,
+            f"median deviation {deviation * 100:.0f} %", f"{limit * 100:g} %", deviation <= limit)
+    else:
+        for step, question in (("Mass assignment", "Do strong, separate peaks sit at the mass of their formula?"),
+                               ("Peak shape", "Do strong, separate peaks have the width the fit assumed?")):
+            add(step, question, np.nan, "", "", None)
+
+    if len(ev.unit_mass):
+        total = np.sum(ev.unit_signal)
+        missing = ~ev.unit_listed
+        share = float(np.sum(ev.unit_signal[missing]) / total)
+        largest = ", ".join(f"{m:.0f}" for m in ev.unit_mass[missing][np.argsort(-ev.unit_signal[missing])][:6])
+        add("Peak list", "How much of the signal lies at unit masses without any peak in the list?", share,
+            f"{share * 100:.1f} % of the signal" + (f"; largest at m/z {largest}" if largest else ""), "for information", True)
+    have = ev.unit_listed if len(ev.unit_mass) else np.zeros(0, dtype=bool)
+    if have.any():
+        share = float(np.sum(ev.unit_misfit[have] * ev.unit_signal[have]) / np.sum(ev.unit_signal[have]))
+        limit = LIMITS["misfit"]
+        add("Peak fit", "How much of the signal at unit masses with listed peaks does the fit not reproduce (signal-weighted)?", share,
+            f"{share * 100:.1f} %", f"{limit * 100:g} %", share <= limit)
+        poor = ev.unit_mass[have & (ev.unit_misfit > 2 * limit)]
+        add("Peak fit", f"At how many of these {int(have.sum())} unit masses is more than {2 * limit * 100:g} % not reproduced?",
+            len(poor), f"{len(poor)}", "for information", True)
+    else:
+        add("Peak fit", "How much of the signal does the fit not reproduce?", np.nan, "", "", None)
+
+    clean = ev.node_clean & np.isfinite(ev.node_excess)
+    if clean.sum() >= 3:
+        middle = float(np.median(ev.node_excess[clean]))
+        limit = LIMITS["baseline_excess"]
+        add("Baseline", f"Does the baseline match the mean signal in peak-free windows ({int(clean.sum())} windows)?", middle,
+            f"median difference {middle * 100:+.1f} %", f"within {limit * 100:g} %", abs(middle) <= limit)
+        change = float(np.nanmedian(ev.baseline_change[clean]))
+        add("Baseline", "How much does the baseline change during the file (5th to 95th percentile)?", change,
+            f"median {change * 100:.0f} % of its level", "for information", True)
+    else:
+        add("Baseline", "Does the baseline match the mean signal in peak-free windows?", np.nan, "", "", None)
+
+    ratio = np.array([p.noise_ratio for p in ev.peaks if p.mean_cps >= 1.0 and np.isfinite(p.noise_ratio)])
+    if len(ratio) >= 3:
+        middle = float(np.median(ratio))
+        low, high = LIMITS["noise_ratio"]
+        add("Uncertainty", f"Is the scatter of the time series what counting predicts (peaks above 1 cps, {len(ratio)})?", middle,
+            f"median scatter / uncertainty = {middle:.2f}", f"{low:g} to {high:g}", low <= middle <= high)
+    else:
+        add("Uncertainty", "Is the scatter of the time series what counting predicts?", np.nan, "", "", None)
+
+    if ev.isotope_ratios:
+        off = [r for r in ev.isotope_ratios if not isotope_ratio_ok(r)]
+        names = ", ".join(f"{r.heavy} ({(r.measured / r.expected - 1) * 100:+.0f} %)" for r in off)
+        add("Isotopes", f"Do listed isotope peaks ({len(ev.isotope_ratios)}) have the natural ratio to their main peak?", len(off),
+            f"{len(ev.isotope_ratios) - len(off)} do" + (f"; not: {names}" if off else ""), "all", not off)
+    return checks
+
+
+def isotope_ratio_ok(ratio):
+    """True if an `IsotopeRatio` agrees with natural abundance within the limit or three times its uncertainty."""
+    tolerance = max(LIMITS["isotope_ratio"], 3.0 * ratio.uncertainty / ratio.expected)
+    return abs(ratio.measured / ratio.expected - 1.0) <= tolerance
