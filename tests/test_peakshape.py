@@ -2,8 +2,8 @@ import numpy as np
 import pytest
 
 from fairtof.masscal import Calibration, peak_position
-from fairtof.peakshape import (DEFAULT_GRID, GAUSSIAN_AREA_PER_HEIGHT, combine_profiles, fit_resolution,
-                               measure_peak_shape, peak_profile)
+from fairtof.peakshape import (DEFAULT_GRID, GAUSSIAN_AREA_PER_HEIGHT, PeakShape, PeakShapeModel, combine_profiles,
+                               fit_resolution, measure_peak_shape, peak_profile)
 from fairtof.synthetic import synthetic_spectrum
 
 N = 320_000
@@ -62,3 +62,45 @@ def test_measure_from_drifting_noisy_file():
     assert result.shape.area_per_height == pytest.approx(GAUSSIAN_AREA_PER_HEIGHT, rel=0.02)
     assert np.allclose(result.resolution_per_ion, true_resolution(MASSES), rtol=0.02)
     assert result.resolution(100.0) == pytest.approx(true_resolution(100.0), rel=0.02)
+
+
+def tailed(tail):
+    """A Gaussian with an extra bump on the high-mass side."""
+    values = GAUSSIAN + tail * np.exp(-4.0 * np.log(2.0) * (DEFAULT_GRID - 1.0) ** 2)
+    return PeakShape(DEFAULT_GRID, values / values[100], np.zeros_like(values), 1)
+
+
+def test_shape_model_interpolates_in_log_mass_and_holds_the_ends():
+    model = PeakShapeModel([180.0, 20.0], [tailed(0.2), tailed(0.0)], [2400.0, 2000.0])  # any order
+    middle = np.sqrt(20.0 * 180.0)
+    assert model.resolution([10.0, 20.0, middle, 180.0, 400.0]) == pytest.approx([2000, 2000, 2200, 2400, 2400])
+    assert np.allclose(model.shape(20.0).values, tailed(0.0).values)
+    assert np.allclose(model.shape(500.0).values, tailed(0.2).values)
+    assert np.allclose(model.shape(middle).values, (tailed(0.0).values + tailed(0.2).values) / 2.0)
+    assert model.shape(middle)(0.0) == pytest.approx(1.0)
+
+
+def test_single_shape_ion_gives_the_same_shape_everywhere():
+    model = PeakShapeModel([100.0], [tailed(0.1)], [2200.0])
+    assert np.allclose(model.shape(30.0).values, model.shape(300.0).values)
+    assert model.resolution(30.0) == pytest.approx(2200.0)
+    assert np.isnan(model.leave_one_out()[0])
+
+
+def test_leave_one_out_points_at_a_disturbed_ion_and_its_neighbour():
+    masses = [21.0, 39.0, 59.0, 61.0, 181.0]
+    shapes = [tailed(0.05), tailed(0.06), tailed(0.30), tailed(0.07), tailed(0.10)]  # the ion at 59 is disturbed
+    errors = PeakShapeModel(masses, shapes, [2200.0] * 5).leave_one_out()
+    assert set(np.argsort(np.abs(errors))[-2:]) == {2, 3} and abs(errors[2]) > 0.1
+    clean = PeakShapeModel([21.0, 39.0, 61.0, 181.0], [shapes[i] for i in (0, 1, 3, 4)], [2200.0] * 4).leave_one_out()
+    assert np.all(np.abs(clean) < 0.03)
+
+
+def test_measure_peak_shape_builds_the_model_from_the_chosen_ions():
+    raw = FakeRaw(n_spectra=20)
+    result = measure_peak_shape(raw, MASSES, shape_masses=MASSES[[0, 3]], model="sqrt")
+    assert result.model.masses == pytest.approx(MASSES[[0, 3]])
+    assert len(result.shape_per_ion) == len(MASSES)
+    assert result.model.resolution(MASSES[0]) == pytest.approx(true_resolution(MASSES[0]), rel=0.02)
+    with pytest.raises(ValueError):
+        measure_peak_shape(raw, MASSES, shape_masses=[100.0], model="sqrt")

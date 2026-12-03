@@ -3,13 +3,13 @@ import pytest
 
 from fairtof.fit import PeakFitter, fit_file
 from fairtof.masscal import Calibration
-from fairtof.peakshape import DEFAULT_GRID, PeakShape, ResolutionModel
+from fairtof.peakshape import DEFAULT_GRID, PeakShape, PeakShapeModel
 from fairtof.synthetic import synthetic_spectrum
 
 N = 320_000
 CAL = Calibration(16854.0, 2935.0)
-RESOLUTION = ResolutionModel(2200.0, 0.0)
 GAUSSIAN = PeakShape(DEFAULT_GRID, np.exp(-4.0 * np.log(2.0) * DEFAULT_GRID**2), np.zeros_like(DEFAULT_GRID), 1)
+SHAPE = PeakShapeModel([100.0], [GAUSSIAN], [2200.0])  # the same Gaussian at all masses
 FWHM_100 = 100.0 / 2200.0
 
 
@@ -18,7 +18,7 @@ def spectrum(peaks, baseline=0.0, rng=None):
 
 
 def fitter(masses):
-    return PeakFitter(masses, CAL, GAUSSIAN, RESOLUTION, N)
+    return PeakFitter(masses, CAL, SHAPE, N)
 
 
 def test_isolated_peaks_give_their_area():

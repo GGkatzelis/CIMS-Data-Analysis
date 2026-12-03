@@ -1,8 +1,8 @@
 """Peak areas by fitting all peaks of a peak list at once.
 
 After the baseline is subtracted, a spectrum is modelled as a sum of peaks whose
-positions (from the mass calibration), widths (from the resolution) and shape are
-known. Only the areas are unknown, and the model is linear in them, so they follow
+positions (from the mass calibration), widths and shapes (from the peak shape
+model, both depending on m/z) are known. Only the areas are unknown, and the model is linear in them, so they follow
 from linear least squares without iteration and without starting values.
 
 Peaks whose fit windows overlap are solved together as one group; groups do not
@@ -36,8 +36,7 @@ class PeakFitter:
     ----------
     masses : m/z of every peak to fit.
     calibration : `masscal.Calibration` valid for the spectra to be fitted.
-    shape : `peakshape.PeakShape`.
-    resolution : function of m/z giving m/z / FWHM, e.g. a `peakshape.ResolutionModel`.
+    peak_shape : `peakshape.PeakShapeModel`, giving shape and resolution at each m/z.
     n_samples : number of bins of the spectra.
     half_window : each peak is fitted over this many FWHM on either side of its centre.
 
@@ -50,11 +49,11 @@ class PeakFitter:
         areas are returned as nan.
     """
 
-    def __init__(self, masses, calibration, shape, resolution, n_samples, half_window=4.0):
+    def __init__(self, masses, calibration, peak_shape, n_samples, half_window=4.0):
         self.masses = np.asarray(masses, dtype=float)
         self.n_samples = n_samples
         position = np.asarray(calibration.bin(self.masses), dtype=float)
-        half_fwhm_mass = self.masses / resolution(self.masses) / 2.0
+        half_fwhm_mass = self.masses / peak_shape.resolution(self.masses) / 2.0
         fwhm = np.asarray(calibration.bin(self.masses + half_fwhm_mass) - calibration.bin(self.masses - half_fwhm_mass))
         low = np.floor(position - half_window * fwhm).astype(int)
         high = np.ceil(position + half_window * fwhm).astype(int) + 1
@@ -76,21 +75,21 @@ class PeakFitter:
         members, group_high = [], None
         for k in order[self.inside[order]]:
             if members and low[k] >= group_high:
-                self._groups.append(self._build(members, low, high, position, fwhm, shape))
+                self._groups.append(self._build(members, low, high, position, fwhm, peak_shape))
                 members = []
             members.append(k)
             group_high = high[k] if len(members) == 1 else max(group_high, high[k])
         if members:
-            self._groups.append(self._build(members, low, high, position, fwhm, shape))
+            self._groups.append(self._build(members, low, high, position, fwhm, peak_shape))
 
-    @staticmethod
-    def _build(members, low, high, position, fwhm, shape):
+    def _build(self, members, low, high, position, fwhm, peak_shape):
         members = np.asarray(members)
         first, last = low[members].min(), high[members].max()
         bins = np.arange(first, last)
         design = np.zeros((len(bins), len(members)))
         for column, k in enumerate(members):
             window = slice(low[k] - first, high[k] - first)
+            shape = peak_shape.shape(self.masses[k])
             design[window, column] = shape((bins[window] - position[k]) / fwhm[k]) / (fwhm[k] * shape.area_per_height)
         return members, first, last, design, np.linalg.pinv(design, rcond=1e-8)
 
@@ -147,20 +146,21 @@ class FileFit:
     calibration_residual_ppm: np.ndarray
 
 
-def fit_file(raw, masses, calibrant_masses, block=10, model="power", search_ppm=300.0, half_window=4.0,
-             peak_shape=None):
+def fit_file(raw, masses, calibrant_masses, shape_masses=None, block=10, model="power", search_ppm=300.0,
+             half_window=4.0, peak_shape=None):
     """Turn a raw file into ions per second for every peak at ``masses``.
 
     The file is processed in blocks of ``block`` spectra. For each block the mean
     spectrum gives the mass calibration (from ``calibrant_masses``) and the
     baseline; every spectrum of the block is then fitted on its own. The peak shape
-    and resolution are measured from the calibrant ions of the whole file first,
-    unless a `peakshape.PeakShapeResult` is passed as ``peak_shape``.
+    and resolution are measured first, over the whole file, from those calibrants
+    that are listed in ``shape_masses`` (default: all of them), unless a
+    `peakshape.PeakShapeResult` is passed as ``peak_shape``.
     """
     masses = np.asarray(masses, dtype=float)
     calibrant_masses = np.asarray(calibrant_masses, dtype=float)
     if peak_shape is None:
-        peak_shape = measure_peak_shape(raw, calibrant_masses, block, model, search_ppm)
+        peak_shape = measure_peak_shape(raw, calibrant_masses, shape_masses, block, model, search_ppm)
     first_guess = Calibration(*raw.instrument_calibration())
     cps = np.full((raw.n_spectra, len(masses)), np.nan)
     sigma = np.full_like(cps, np.nan)
@@ -171,8 +171,7 @@ def fit_file(raw, masses, calibrant_masses, block=10, model="power", search_ppm=
         mean = spectra.mean(axis=0)
         calibrated = calibrate_spectrum(mean, calibrant_masses, first_guess, model, search_ppm)
         baseline = measure_baseline(mean, calibrated.calibration).spectrum(raw.n_samples)
-        fitter = PeakFitter(masses, calibrated.calibration, peak_shape.shape, peak_shape.resolution,
-                            raw.n_samples, half_window)
+        fitter = PeakFitter(masses, calibrated.calibration, peak_shape.model, raw.n_samples, half_window)
         areas, area_sigma = fitter.fit(spectra, baseline, raw.units_per_ion)
         cps[start:stop] = areas * raw.counts_to_cps
         sigma[start:stop] = area_sigma * raw.counts_to_cps

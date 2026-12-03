@@ -1,9 +1,12 @@
 """Peak shape and resolution as a function of m/z.
 
-All peaks of a time-of-flight spectrum have, to a good approximation, the same shape
-once the bin axis is centred on the peak and divided by its full width at half
-maximum (FWHM). This module measures that common shape from isolated, strong peaks
-and fits how the resolution (m/z divided by FWHM) varies with m/z.
+A peak is described by its shape on an axis centred on the peak and divided by its
+full width at half maximum (FWHM), and by its resolution (m/z divided by FWHM).
+Both are measured from isolated, strong peaks (the "shape ions") and both change
+with m/z: on the instruments looked at so far the tail towards high mass grows with
+mass. `PeakShapeModel` therefore interpolates shape and resolution between the
+shape ions. The single shape common to all ions and the fit R = a + b ln(m/z) are
+still returned for comparison.
 
 Peak positions drift during a file by a sizeable fraction of the peak width, so the
 shape is collected from short blocks of spectra, each centred on the position found
@@ -106,18 +109,93 @@ def fit_resolution(masses, resolutions):
     return ResolutionModel(a, b)
 
 
+class PeakShapeModel:
+    """Peak shape and resolution at any m/z, interpolated between the shape ions.
+
+    The interpolation is linear in ln(m/z); below the lightest and above the
+    heaviest shape ion the values of that ion are used. With a single shape ion the
+    shape and resolution are the same at all masses.
+
+    Parameters
+    ----------
+    masses : m/z of the shape ions.
+    shapes : one `PeakShape` per ion, all on the same grid.
+    resolutions : m/z / FWHM of each ion.
+    """
+
+    def __init__(self, masses, shapes, resolutions):
+        masses = np.asarray(masses, dtype=float)
+        if len(masses) == 0:
+            raise ValueError("need at least one shape ion")
+        order = np.argsort(masses)
+        self.masses = masses[order]
+        self.shapes = [shapes[i] for i in order]
+        self.resolutions = np.asarray(resolutions, dtype=float)[order]
+        self.grid = self.shapes[0].grid
+        if any(len(s.grid) != len(self.grid) or not np.allclose(s.grid, self.grid) for s in self.shapes):
+            raise ValueError("all shapes must be on the same grid")
+        self._log_masses = np.log(self.masses)
+        self._values = np.array([s.values for s in self.shapes])
+        self._cache = {}
+
+    def resolution(self, mass):
+        """Return m/z / FWHM at ``mass`` (a number or an array)."""
+        return np.interp(np.log(np.asarray(mass, dtype=float)), self._log_masses, self.resolutions)
+
+    def shape(self, mass):
+        """Return the `PeakShape` at ``mass`` (a single number)."""
+        mass = float(mass)
+        if mass not in self._cache:
+            position = np.interp(np.log(mass), self._log_masses, np.arange(len(self.masses)))
+            below = min(int(position), len(self.masses) - 1)
+            above = min(below + 1, len(self.masses) - 1)
+            weight = position - below
+            values = (1.0 - weight) * self._values[below] + weight * self._values[above]
+            spread = np.maximum(self.shapes[below].spread, self.shapes[above].spread)
+            self._cache[mass] = PeakShape(self.grid, values, spread,
+                                          min(self.shapes[below].n_profiles, self.shapes[above].n_profiles))
+        return self._cache[mass]
+
+    def area_per_fwhm_height(self, mass):
+        """Area of a peak of unit height at ``mass``, in m/z units (shape area times FWHM)."""
+        return self.shape(mass).area_per_height * mass / float(self.resolution(mass))
+
+    def leave_one_out(self):
+        """Return, for each shape ion, how well the other ions predict it.
+
+        The value is the relative error of the area of a peak of given height when
+        shape and width are interpolated from the remaining ions instead of taken
+        from the ion itself. It shows how far the interpolation can be trusted
+        between the shape ions. A large value means that this ion or the shape ion
+        next to it in mass is disturbed, e.g. by a neighbouring peak; leaving out
+        the disturbed one makes the values of the others small. nan if there is
+        only one shape ion.
+        """
+        errors = np.full(len(self.masses), np.nan)
+        for i, mass in enumerate(self.masses):
+            keep = np.arange(len(self.masses)) != i
+            if keep.any():
+                others = PeakShapeModel(self.masses[keep], [s for s, k in zip(self.shapes, keep) if k],
+                                        self.resolutions[keep])
+                errors[i] = others.area_per_fwhm_height(mass) / self.area_per_fwhm_height(mass) - 1.0
+        return errors
+
+
 @dataclass(frozen=True)
 class PeakShapeResult:
     """Outcome of `measure_peak_shape`.
 
-    shape : the common shape from all ions and blocks.
+    model : `PeakShapeModel` built from the ions that were located; this is what the
+        peak fit uses.
+    shape : the single shape common to all ions and blocks, for comparison.
     shape_per_ion : one `PeakShape` per ion (None if the ion was never located), to
         check that the shape is the same across the mass range.
     resolution_per_ion : median resolution of each ion over the blocks.
     resolution_scatter : block-to-block scatter of that resolution.
-    resolution : the fitted `ResolutionModel`.
+    resolution : the fitted `ResolutionModel`, for comparison.
     """
 
+    model: PeakShapeModel
     shape: PeakShape
     shape_per_ion: list
     resolution_per_ion: np.ndarray
@@ -125,11 +203,14 @@ class PeakShapeResult:
     resolution: ResolutionModel
 
 
-def measure_peak_shape(raw, masses, block=10, model="power", search_ppm=300.0, grid=DEFAULT_GRID):
+def measure_peak_shape(raw, masses, shape_masses=None, block=10, model="power", search_ppm=300.0, grid=DEFAULT_GRID):
     """Measure peak shape and resolution from isolated peaks of a raw file.
 
-    ``masses`` are the m/z of strong, isolated, unsaturated peaks (the mass
-    calibrants are the natural choice). Spectra are averaged in blocks of ``block``.
+    ``masses`` are the m/z of strong, isolated, unsaturated peaks, normally the mass
+    calibrants; each block of ``block`` spectra is averaged, calibrated with them,
+    and the shape and resolution of every one is measured. ``shape_masses`` names
+    those of them that make up the `PeakShapeModel` (default: all). Leave out an ion
+    whose peak has a close neighbour; `PeakShapeModel.leave_one_out` shows such cases.
     """
     masses = np.asarray(masses, dtype=float)
     first_guess = Calibration(*raw.instrument_calibration())
@@ -150,4 +231,11 @@ def measure_peak_shape(raw, masses, block=10, model="power", search_ppm=300.0, g
     median = np.array([np.median(r) if r else np.nan for r in resolutions])
     scatter = np.array([1.4826 * np.median(np.abs(np.asarray(r) - np.median(r))) if r else np.nan for r in resolutions])
     everything = [profile for ion in profiles for profile in ion]
-    return PeakShapeResult(combine_profiles(everything, grid), per_ion, median, scatter, fit_resolution(masses, median))
+    wanted = masses if shape_masses is None else np.asarray(shape_masses, dtype=float)
+    if not all(np.any(np.isclose(masses, m, rtol=1e-7)) for m in wanted):
+        raise ValueError("every shape ion must also be listed in masses")
+    found = [i for i, shape in enumerate(per_ion)
+             if shape is not None and np.any(np.isclose(wanted, masses[i], rtol=1e-7))]
+    shape_model = PeakShapeModel(masses[found], [per_ion[i] for i in found], median[found])
+    return PeakShapeResult(shape_model, combine_profiles(everything, grid), per_ion, median, scatter,
+                           fit_resolution(masses, median))
