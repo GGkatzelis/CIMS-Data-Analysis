@@ -1,0 +1,113 @@
+import numpy as np
+import pytest
+
+from fairtof.fit import PeakFitter, fit_file
+from fairtof.masscal import Calibration
+from fairtof.peakshape import DEFAULT_GRID, PeakShape, ResolutionModel
+from fairtof.synthetic import synthetic_spectrum
+
+N = 320_000
+CAL = Calibration(16854.0, 2935.0)
+RESOLUTION = ResolutionModel(2200.0, 0.0)
+GAUSSIAN = PeakShape(DEFAULT_GRID, np.exp(-4.0 * np.log(2.0) * DEFAULT_GRID**2), np.zeros_like(DEFAULT_GRID), 1)
+FWHM_100 = 100.0 / 2200.0
+
+
+def spectrum(peaks, baseline=0.0, rng=None):
+    return synthetic_spectrum(N, CAL.p1, CAL.p2, peaks, 2200.0, baseline=baseline, rng=rng)
+
+
+def fitter(masses):
+    return PeakFitter(masses, CAL, GAUSSIAN, RESOLUTION, N)
+
+
+def test_isolated_peaks_give_their_area():
+    peaks = [(21.022, 3e5), (59.049, 4000.0), (180.937, 250.0)]
+    areas, _ = fitter([m for m, _ in peaks]).fit(spectrum(peaks))
+    assert areas[0] == pytest.approx([a for _, a in peaks], rel=2e-3)
+
+
+def test_overlapping_peaks_are_separated():
+    peaks = [(100.0, 5000.0), (100.0 + FWHM_100, 300.0), (100.0 + 2.2 * FWHM_100, 20.0)]
+    f = fitter([m for m, _ in peaks])
+    areas, _ = f.fit(spectrum(peaks))
+    assert areas[0] == pytest.approx([a for _, a in peaks], rel=1e-2, abs=0.5)
+    assert f.separation == pytest.approx([1.0, 1.0, 1.2], rel=0.01)
+
+
+def test_baseline_is_subtracted():
+    peaks = [(100.0, 50.0)]
+    areas, _ = fitter([100.0]).fit(spectrum(peaks, baseline=0.5), baseline=np.full(N, 0.5))
+    assert areas[0, 0] == pytest.approx(50.0, rel=2e-3)
+
+
+def test_absent_peak_scatters_around_zero_and_sigma_matches_scatter():
+    rng = np.random.default_rng(3)
+    peaks = [(100.0, 400.0), (100.0 + 1.5 * FWHM_100, 0.0), (137.13, 30.0)]
+    spectra = np.array([spectrum(peaks, 0.08, rng) for _ in range(400)])
+    areas, sigma = fitter([m for m, _ in peaks]).fit(spectra, baseline=np.full(N, 0.08))
+    mean_error = areas.std(axis=0) / np.sqrt(len(spectra))
+    assert np.all(np.abs(areas.mean(axis=0) - [400.0, 0.0, 30.0]) < 4 * mean_error)
+    assert (areas[:, 1] < 0).mean() > 0.3  # not forced to be positive
+    assert np.median(sigma, axis=0) == pytest.approx(areas.std(axis=0), rel=0.12)
+
+
+def test_unresolved_peaks_have_large_uncertainty_but_correct_sum():
+    rng = np.random.default_rng(4)
+    close = [(100.0, 300.0), (100.0 + 0.25 * FWHM_100, 300.0)]
+    spectra = np.array([spectrum(close, 0.0, rng) for _ in range(200)])
+    areas, sigma = fitter([m for m, _ in close]).fit(spectra)
+    alone, sigma_alone = fitter([100.0]).fit(np.array([spectrum(close[:1], 0.0, rng)]))
+    assert np.median(sigma[:, 0]) > 2.5 * sigma_alone[0, 0]
+    assert areas.sum(axis=1).mean() == pytest.approx(600.0, rel=0.01)
+    assert areas.sum(axis=1).std() < 0.6 * areas[:, 0].std()
+
+
+def test_peaks_off_the_bin_axis_are_nan_and_model_reproduces_spectrum():
+    peaks = [(59.049, 4000.0), (100.0, 500.0)]
+    f = fitter([59.049, 100.0, 400.0])
+    data = spectrum(peaks)
+    areas, sigma = f.fit(data)
+    assert list(f.inside) == [True, True, False]
+    assert np.isnan(areas[0, 2]) and np.isnan(sigma[0, 2])
+    assert np.abs(f.model(areas[0]) - data).max() < 0.01 * data.max()
+
+
+class FakeRaw:
+    """Stands in for a raw file: noisy synthetic spectra that drift by 60 ppm."""
+
+    CALIBRANTS = [(21.022086, 2e5), (39.032651, 8e4), (59.049141, 5e4), (180.937310, 2e4), (182.934360, 2e4)]
+    PEAKS = [(45.0335, 800.0), (100.0, 300.0), (100.0 + 1.5 * FWHM_100, 60.0), (137.1325, 40.0)]
+    n_samples, counts_to_cps, units_per_ion = N, 1.0 / 30.0, 1.0
+
+    def __init__(self, n_spectra=20):
+        self.n_spectra = n_spectra
+        self.time = np.datetime64("2023-01-01T00:00") + np.arange(n_spectra) * np.timedelta64(30, "s")
+
+    def instrument_calibration(self):
+        return CAL.p1, CAL.p2
+
+    def spectra(self, start, stop):
+        out = []
+        for i in range(start, stop):
+            p1 = CAL.p1 * (1.0 + 30e-6 * i / self.n_spectra)  # 60 ppm in mass over the file
+            out.append(synthetic_spectrum(N, p1, CAL.p2, self.CALIBRANTS + self.PEAKS, 2200.0, baseline=0.08,
+                                          rng=np.random.default_rng(i)))
+        return np.array(out)
+
+
+def test_fit_file_returns_cps_for_a_drifting_file():
+    raw = FakeRaw()
+    masses = [m for m, _ in FakeRaw.PEAKS]
+    result = fit_file(raw, masses, [m for m, _ in FakeRaw.CALIBRANTS], model="sqrt")
+    assert result.cps.shape == (20, 4) and result.time is raw.time
+    true = np.array([a for _, a in FakeRaw.PEAKS]) / 30.0
+    error = result.cps.mean(axis=0) - true
+    assert np.all(np.abs(error) < 4 * result.cps.std(axis=0) / np.sqrt(20) + 0.01 * true)
+    assert np.median(result.sigma, axis=0) == pytest.approx(result.cps.std(axis=0), rel=0.5)
+    assert np.nanmax(np.abs(result.calibration_residual_ppm)) < 5
+
+
+def test_two_peaks_at_the_same_mass_are_refused():
+    with pytest.raises(ValueError, match="same m/z"):
+        fitter([100.0, 100.00001, 137.13])
