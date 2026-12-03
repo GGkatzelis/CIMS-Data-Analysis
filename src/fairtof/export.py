@@ -1,6 +1,162 @@
-"""Output files with provenance (planned).
+"""Result files.
 
-Input: counts per second per formula with time, plus the run's configuration.
-Output: a NetCDF file that records software version, configuration and input checksums.
-Later: the ACTRIS level 0 format.
+One NetCDF file per raw file holds the counts per second of every peak with their
+uncertainty, the peak list, what was measured about calibration and peak shape, the
+instrument channels recorded with the spectra, and the provenance: software version,
+the full settings file, and checksums of the raw file and the peak table.
+
+The review of the peak list (see `diagnostics`) is written as two CSV files.
 """
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+
+import netCDF4
+import numpy as np
+
+import fairtof
+
+
+def file_sha256(path):
+    """Return the SHA-256 checksum of a file."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _text_variable(group, name, dimension, values, long_name):
+    variable = group.createVariable(name, str, (dimension,))
+    for index, value in enumerate(values):
+        variable[index] = str(value)
+    variable.long_name = long_name
+
+
+def _safe_name(name, taken):
+    safe = re.sub(r"[^A-Za-z0-9_]", "_", name.split("[")[0].strip()) or "channel"
+    safe = f"c_{safe}" if safe[0].isdigit() else safe
+    candidate, count = safe, 1
+    while candidate in taken:
+        count += 1
+        candidate = f"{safe}_{count}"
+    taken.add(candidate)
+    return candidate
+
+
+def write_result(path, raw, fit, peak_list, config, checks=None):
+    """Write the NetCDF result file for one raw file and return its path.
+
+    ``raw`` is the open raw file, ``fit`` the result of `fit.fit_file`, ``peak_list``
+    the fitted `peaklist.PeakList`, ``config`` the `config.Config` of the run and
+    ``checks`` the optional list from `diagnostics.peak_checks`.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    model = fit.peak_shape.model
+    blocks = np.arange(0, len(fit.time), config.block)
+    with netCDF4.Dataset(path, "w", format="NETCDF4") as data:
+        data.title = "Counts per second per ion from time-of-flight mass spectra"
+        data.Conventions = "CF-1.8"
+        data.processing_level = "counts per second; not normalised to reagent ions, no background subtracted"
+        data.software = f"fairtof {fairtof.__version__}"
+        data.created = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        data.instrument = config.instrument
+        data.reagent_ion = config.reagent_ion
+        data.raw_file = raw.path.name
+        data.raw_file_sha256 = raw.sha256()
+        data.acquisition_software = raw.software
+        data.settings_file = config.path.name
+        data.settings = config.text
+        data.peak_table = config.peak_table.name
+        data.peak_table_sha256 = file_sha256(config.peak_table)
+        data.peak_list_notes = "\n".join(peak_list.notes)
+        data.calibration_ions = ", ".join(config.calibration_ions)
+        data.peak_shape_ions = ", ".join(config.shape_ions)
+
+        data.createDimension("time", len(fit.time))
+        data.createDimension("peak", len(peak_list))
+        data.createDimension("block", len(blocks))
+        data.createDimension("calibration_ion", fit.calibration_residual_ppm.shape[1])
+        data.createDimension("shape_ion", len(model.masses))
+        data.createDimension("shape_point", len(model.grid))
+
+        def variable(name, dimensions, values, units, long_name, **attributes):
+            item = data.createVariable(name, "f8", dimensions, zlib=True, fill_value=np.nan)
+            item[:] = values
+            item.units, item.long_name = units, long_name
+            item.setncatts(attributes)
+            return item
+
+        seconds = (fit.time - np.datetime64("1970-01-01T00:00:00")) / np.timedelta64(1, "s")
+        variable("time", ("time",), seconds, "seconds since 1970-01-01 00:00:00 UTC", "start of each spectrum",
+                 standard_name="time", calendar="proleptic_gregorian")
+        variable("cps", ("time", "peak"), fit.cps, "s-1", "ions per second in the main peak of each ion",
+                 ancillary_variables="cps_uncertainty",
+                 comment="Isotope peaks are accounted for but not added in. Values are not forced to be positive.")
+        variable("cps_uncertainty", ("time", "peak"), fit.sigma, "s-1", "uncertainty of cps from ion counting alone")
+        _text_variable(data, "peak_name", "peak", peak_list.names, "name of the peak")
+        _text_variable(data, "peak_formula", "peak", [p.formula for p in peak_list.peaks], "ion formula")
+        variable("peak_mass", ("peak",), peak_list.masses, "Th", "m/z used for the fit")
+        variable("peak_separation", ("peak",), fit.separation, "1",
+                 "distance to the nearest fitted peak in peak widths (FWHM)")
+        variable("peak_uncertainty_inflation", ("peak",), fit.inflation, "1",
+                 "factor by which neighbouring peaks enlarge the uncertainty")
+        if checks is not None:
+            _text_variable(data, "peak_remarks", "peak", ["; ".join(c.remarks) for c in checks],
+                           "doubts about the peak from the review of this file; empty if none")
+
+        variable("block_start", ("block",), seconds[blocks], "seconds since 1970-01-01 00:00:00 UTC",
+                 f"start of each block of {config.block} spectra used for calibration and baseline")
+        variable("calibration_residual", ("block", "calibration_ion"), fit.calibration_residual_ppm, "ppm",
+                 "mass error of each calibration ion after calibrating the block")
+        _text_variable(data, "calibration_ion_formula", "calibration_ion", config.calibration_ions, "calibration ion")
+        variable("shape_ion_mass", ("shape_ion",), model.masses, "Th", "m/z of the ions that define the peak shape")
+        variable("shape_ion_resolution", ("shape_ion",), model.resolutions, "1", "m/z divided by peak width (FWHM)")
+        variable("shape_axis", ("shape_point",), model.grid, "1", "distance from the peak centre in peak widths (FWHM)")
+        variable("shape", ("shape_ion", "shape_point"), [s.values for s in model.shapes], "1",
+                 "peak shape of each shape ion, relative to its apex")
+
+        channels = raw.traces()
+        if channels:
+            instrument = data.createGroup("instrument")
+            taken = set()
+            for group_name, group in channels.items():
+                for name, values in group.items():
+                    if len(values) != len(fit.time):
+                        continue
+                    item = instrument.createVariable(_safe_name(f"{group_name}_{name}", taken), "f8", ("time",), zlib=True)
+                    item[:] = values
+                    item.long_name = f"{group_name}: {name}"
+    return path
+
+
+def write_unexplained(path, report):
+    """Write the list from `diagnostics.unexplained_signal` as a CSV file."""
+    with open(path, "w", newline="", encoding="utf-8") as stream:
+        out = csv.writer(stream)
+        out.writerow(["mass", "cps", "cps_uncertainty", "nearest_fitted_peak", "distance_fwhm", "switched_off_in_table",
+                      "isotope_peak_of", "candidate_formulas_ppm"])
+        for item in report:
+            out.writerow([f"{item.mass:.4f}", f"{item.cps:.4g}", f"{item.sigma:.2g}", item.nearest,
+                          f"{item.distance_fwhm:.1f}", ", ".join(item.switched_off), ", ".join(item.isotope_of),
+                          ", ".join(f"{formula} ({ppm:+.0f})" for formula, _, ppm in item.formulas)])
+    return Path(path)
+
+
+def write_peak_checks(path, checks):
+    """Write the list from `diagnostics.peak_checks` as a CSV file."""
+    with open(path, "w", newline="", encoding="utf-8") as stream:
+        out = csv.writer(stream)
+        out.writerow(["name", "mass", "mean_cps", "mean_cps_uncertainty", "separation_fwhm", "uncertainty_inflation",
+                      "nearest_fitted_peak", "correlation_with_it", "remarks"])
+        for c in checks:
+            out.writerow([c.name, f"{c.mass:.5f}", f"{c.mean_cps:.4g}", f"{c.mean_sigma:.2g}", f"{c.separation:.2f}",
+                          f"{c.inflation:.2f}", c.neighbour, "" if np.isnan(c.correlation) else f"{c.correlation:.2f}",
+                          "; ".join(c.remarks)])
+    return Path(path)

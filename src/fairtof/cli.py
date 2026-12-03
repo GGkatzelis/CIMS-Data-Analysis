@@ -1,3 +1,86 @@
-"""Command line entry points (planned): process given files, or watch a folder and
-process new files as they arrive.
-"""
+"""Command line: ``fairtof process SETTINGS RAW_FILE...`` and ``fairtof peaks SETTINGS``."""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import sys
+from pathlib import Path
+
+import fairtof
+from fairtof.config import load_config
+from fairtof.process import load_peak_list, process_file, result_path
+
+
+def _raw_files(patterns):
+    """Expand wildcards ourselves (the Windows command prompt does not) and keep the order given."""
+    files = []
+    for pattern in patterns:
+        matches = sorted(glob.glob(pattern)) if glob.has_magic(pattern) else [pattern]
+        files.extend(Path(match) for match in matches)
+    return files
+
+
+def _process(arguments):
+    config = load_config(arguments.settings)
+    files = _raw_files(arguments.raw)
+    if not files:
+        print("no raw files match", file=sys.stderr)
+        return 2
+    failed = 0
+    for raw_path in files:
+        target = result_path(raw_path, config, arguments.output)
+        if arguments.skip_existing and target.exists():
+            print(f"{raw_path.name}: result exists, skipped")
+            continue
+        try:
+            done = process_file(raw_path, config, arguments.output)
+        except Exception as problem:  # one bad file must not stop an unattended run
+            failed += 1
+            print(f"{raw_path.name}: FAILED: {type(problem).__name__}: {problem}", file=sys.stderr)
+            continue
+        print(f"{raw_path.name}: {done.n_spectra} spectra, {done.n_peaks} peaks, {done.seconds:.0f} s; "
+              f"calibration within {done.worst_calibration_ppm:.1f} ppm; {done.n_doubtful} doubtful peaks, "
+              f"{done.n_unexplained} places with unexplained signal -> {done.result}")
+    return 1 if failed else 0
+
+
+def _peaks(arguments):
+    config = load_config(arguments.settings)
+    peaks = load_peak_list(config)
+    print(f"{len(peaks)} peaks from {config.peak_table.name} and the settings; {len(peaks.unused)} table rows switched off")
+    for note in peaks.notes:
+        print(f"  note: {note}")
+    if arguments.list:
+        for peak in peaks.peaks:
+            print(f"  {peak.mass:10.5f}  {peak.formula:20s} {peak.name}")
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="fairtof", description="Process time-of-flight mass spectra to counts per second.")
+    parser.add_argument("--version", action="version", version=f"fairtof {fairtof.__version__}")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    process = commands.add_parser("process", help="process raw files as set out in a settings file")
+    process.add_argument("settings", help="settings file (TOML)")
+    process.add_argument("raw", nargs="+", help="raw files; wildcards allowed")
+    process.add_argument("-o", "--output", help="folder for the results (default: from the settings, else next to each raw file)")
+    process.add_argument("--skip-existing", action="store_true", help="leave out raw files whose result file exists")
+    process.set_defaults(run=_process)
+
+    peaks = commands.add_parser("peaks", help="show the peak list a settings file leads to, with notes on the table")
+    peaks.add_argument("settings", help="settings file (TOML)")
+    peaks.add_argument("--list", action="store_true", help="also print every peak")
+    peaks.set_defaults(run=_peaks)
+
+    arguments = parser.parse_args(argv)
+    try:
+        return arguments.run(arguments)
+    except (ValueError, OSError) as problem:
+        print(f"error: {problem}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

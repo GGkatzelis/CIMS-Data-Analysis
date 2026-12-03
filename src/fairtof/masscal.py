@@ -31,7 +31,8 @@ _N_PARAMETERS = {"sqrt": 2, "power": 3}
 
 def bin_to_mass(bins, p1, p2, p3=0.5):
     """Return m/z for (fractional) bin numbers under bin = p1 * (m/z)**p3 + p2."""
-    return ((np.asarray(bins, dtype=float) - p2) / p1) ** (1.0 / p3)
+    with np.errstate(invalid="ignore"):  # bins below m/z 0 have no mass and give nan
+        return ((np.asarray(bins, dtype=float) - p2) / p1) ** (1.0 / p3)
 
 
 def mass_to_bin(mass, p1, p2, p3=0.5):

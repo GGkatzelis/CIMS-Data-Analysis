@@ -9,7 +9,10 @@ description = "FAIR processing of CIMS / PTR-ToF-MS data: raw spectra to counts 
 readme = "README.md"
 requires-python = ">=3.11"
 # License: to be decided; do not publish a release before it is set.
-dependencies = ["numpy>=1.26", "scipy>=1.11", "h5py>=3.9"]
+dependencies = ["numpy>=1.26", "scipy>=1.11", "h5py>=3.9", "netCDF4>=1.6"]
+
+[project.scripts]
+fairtof = "fairtof.cli:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]

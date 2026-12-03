@@ -1,5 +1,115 @@
-"""Campaign configuration (planned).
+"""Settings of a processing run, read from one text file.
 
-One file per campaign replaces what the IDL code hard-codes: peak table, calibrant ions,
-valve rules, response time and signals to exclude.
+Everything that decides the result is in this file and not in the code: which peak
+table, which ions calibrate the mass axis, which define the peak shape, and the few
+numbers of the fit. The file is in TOML format and its full text is stored in every
+result file. See ``examples/ptr_h3o.toml`` for a commented example.
 """
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+from fairtof.peaklist import ion_mass
+
+_ALLOWED = {
+    "instrument": {"name", "reagent_ion"},
+    "peak_table": {"path", "mode", "extra_ions"},
+    "calibration": {"ions", "model", "search_ppm", "block"},
+    "peak_shape": {"ions"},
+    "fit": {"half_window", "isotope_threshold"},
+    "output": {"directory", "review"},
+}
+
+
+@dataclass(frozen=True)
+class Config:
+    """Settings of a run. ``path`` is the file they were read from and ``text`` its content."""
+
+    path: Path
+    text: str
+    instrument: str
+    reagent_ion: str
+    peak_table: Path
+    peak_table_mode: int
+    extra_ions: tuple
+    calibration_ions: tuple
+    calibration_model: str
+    search_ppm: float
+    block: int
+    shape_ions: tuple
+    half_window: float
+    isotope_threshold: float
+    output_directory: Path | None
+    review: bool
+
+
+def load_config(path):
+    """Read a settings file and check it; problems are reported as ValueError with the file name."""
+    path = Path(path)
+    text = path.read_text(encoding="utf-8")
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as problem:
+        raise ValueError(f"{path}: {problem}") from None
+
+    def fail(message):
+        raise ValueError(f"{path}: {message}")
+
+    for section, content in data.items():
+        if section not in _ALLOWED:
+            fail(f"unknown section [{section}]; known sections: {sorted(_ALLOWED)}")
+        unknown = set(content) - _ALLOWED[section]
+        if unknown:
+            fail(f"unknown setting(s) {sorted(unknown)} in [{section}]; known: {sorted(_ALLOWED[section])}")
+
+    def get(section, key, default=None, required=False):
+        if key in data.get(section, {}):
+            return data[section][key]
+        if required:
+            fail(f"missing setting '{key}' in [{section}]")
+        return default
+
+    def ions(section, key, default=None, required=False):
+        value = get(section, key, default, required)
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            fail(f"'{key}' in [{section}] must be a list of ion formulas")
+        for formula in value:
+            try:
+                ion_mass(formula)
+            except ValueError as problem:
+                fail(f"'{key}' in [{section}]: {problem}")
+        return tuple(value)
+
+    calibration_ions = ions("calibration", "ions", required=True)
+    if len(calibration_ions) < 3:
+        fail("[calibration] needs at least three ions")
+    shape_ions = ions("peak_shape", "ions", default=list(calibration_ions))
+    not_calibrants = [ion for ion in shape_ions if ion not in calibration_ions]
+    if not_calibrants or not shape_ions:
+        fail(f"[peak_shape] ions must be one or more of the [calibration] ions; not among them: {not_calibrants}")
+    model = get("calibration", "model", "power")
+    if model not in ("power", "sqrt"):
+        fail("'model' in [calibration] must be \"power\" or \"sqrt\"")
+    block = get("calibration", "block", 10)
+    if not isinstance(block, int) or block < 1:
+        fail("'block' in [calibration] must be a whole number of spectra, 1 or more")
+    table = Path(get("peak_table", "path", required=True))
+    table = table if table.is_absolute() else path.parent / table
+    if not table.is_file():
+        fail(f"peak table not found: {table}")
+    directory = get("output", "directory")
+    if directory is not None:
+        directory = Path(directory) if Path(directory).is_absolute() else path.parent / directory
+    return Config(
+        path=path, text=text,
+        instrument=str(get("instrument", "name", "")), reagent_ion=str(get("instrument", "reagent_ion", "")),
+        peak_table=table, peak_table_mode=int(get("peak_table", "mode", 1)),
+        extra_ions=ions("peak_table", "extra_ions", default=[]),
+        calibration_ions=calibration_ions, calibration_model=model,
+        search_ppm=float(get("calibration", "search_ppm", 300.0)), block=block, shape_ions=shape_ions,
+        half_window=float(get("fit", "half_window", 4.0)), isotope_threshold=float(get("fit", "isotope_threshold", 1e-4)),
+        output_directory=directory, review=bool(get("output", "review", True)),
+    )

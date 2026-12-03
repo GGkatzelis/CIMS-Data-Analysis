@@ -19,6 +19,7 @@ the far tails of the shape are not raised by it.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cached_property
 
 import numpy as np
 
@@ -43,7 +44,7 @@ class PeakShape:
     spread: np.ndarray
     n_profiles: int
 
-    @property
+    @cached_property
     def area_per_height(self):
         """Area under the shape in units of FWHM x height (1.0645 for a Gaussian)."""
         return float(np.sum((self.values[1:] + self.values[:-1]) * np.diff(self.grid)) / 2.0)

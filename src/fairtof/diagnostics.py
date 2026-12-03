@@ -43,7 +43,7 @@ class Unexplained:
     formulas: tuple
 
 
-def unexplained_signal(fit, peak_list=None, min_significance=5.0, min_fraction=0.1, min_cps=0.0,
+def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0.1, min_cps=0.0,
                        tolerance_fwhm=0.2, max_formulas=3):
     """Return the peaks left over in the file-average residual, largest first.
 
@@ -52,7 +52,8 @@ def unexplained_signal(fit, peak_list=None, min_significance=5.0, min_fraction=0
     ``min_significance`` times its counting uncertainty, at least ``min_cps``, and
     at least ``min_fraction`` of the fitted signal within 1.5 FWHM. The last
     condition keeps the small mismatch between real and modelled peak shape, which
-    scales with the peak, out of the report.
+    scales with the peak, out of the report. The significance asked for is high
+    because tens of thousands of places are tried and counts are few between peaks.
 
     ``peak_list`` is the `peaklist.PeakList` that was fitted; with it the report names
     the nearest peak and switched-off table entries or isotope peaks at the place.

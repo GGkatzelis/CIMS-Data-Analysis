@@ -1,0 +1,34 @@
+# Settings for processing PTR-ToF-MS data in H3O+ mode with fairtof.
+# Run with:  fairtof process ptr_h3o.toml  path/to/raw_files/*.h5
+
+[instrument]
+name = "PTR-ToF-MS"          # free text, copied into the result files
+reagent_ion = "H3O+"
+
+[peak_table]
+# Peak evaluation table (";"-separated: Evaluate;Compound;Formula;m_peak;...).
+# A relative path is taken from the folder of this settings file.
+path = "peak_table.csv"
+mode = 1                      # rows whose "Evaluate" column has this value are fitted
+# Ions fitted in addition to the table, e.g. the isotope peaks of the reagent ions.
+extra_ions = ["H3[18O]+", "H5[18O]O+"]
+
+[calibration]
+# Ions that are always present, strong, isolated and not saturated.
+ions = ["H3[18O]+", "H5[18O]O+", "C3H7O+", "C2H5O2+", "C6H4Cl3+", "C6H4Cl2[37Cl]+", "C6H4Cl[37Cl]2+"]
+model = "power"               # bin = p1 * (m/z)^p3 + p2; "sqrt" fixes p3 at 0.5
+search_ppm = 300              # how far the recorder's own calibration may be off
+block = 10                    # spectra averaged for calibration and baseline
+
+[peak_shape]
+# Calibration ions that also define peak shape and width. Leave out any whose peak
+# has a close neighbour.
+ions = ["H3[18O]+", "H5[18O]O+", "C2H5O2+", "C6H4Cl3+", "C6H4Cl2[37Cl]+", "C6H4Cl[37Cl]2+"]
+
+[fit]
+half_window = 4.0             # each peak is fitted over this many peak widths either side
+isotope_threshold = 1e-4      # isotope peaks down to this fraction of their main peak
+
+[output]
+# directory = "results"       # default: next to each raw file
+review = true                 # also write the lists of unexplained signal and doubtful peaks

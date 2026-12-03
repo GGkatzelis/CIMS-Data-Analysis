@@ -1,0 +1,120 @@
+import h5py
+import netCDF4
+import numpy as np
+import pytest
+
+from fairtof.cli import main
+from fairtof.config import load_config
+from fairtof.masscal import Calibration
+from fairtof.peaklist import ion_mass
+from fairtof.synthetic import synthetic_spectrum
+
+N = 240_000  # bins, reaching m/z 198
+CAL = Calibration(16854.0, 2935.0)
+CALIBRANTS = ["H3[18O]+", "H5[18O]O+", "C3H7O+", "C6H4Cl3+", "C6H4Cl2[37Cl]+"]
+TABLE = """legend;;;;;;;;;;;
+Evaluate;Compound;Formula;m_peak;m_min;m_max;Prim_Ion;Fit_curve;Eval_Type;sensitivity;rate constant;Remarks
+1;Acetaldehyde_45;C2H5O+;45.033491;0;0;1;M;N;1;1;none
+1;Toluene_93;C7H9+;93.069877;0;0;1;M;N;1;1;none
+1;Absent_120;C8H8O+;120.057;0;0;1;M;N;1;1;none
+0;Butanone_73;C4H9O+;73.064791;0;0;1;M;N;1;1;none
+"""
+SETTINGS = """
+[instrument]
+name = "test instrument"
+reagent_ion = "H3O+"
+[peak_table]
+path = "table.csv"
+[calibration]
+ions = ["H3[18O]+", "H5[18O]O+", "C3H7O+", "C6H4Cl3+", "C6H4Cl2[37Cl]+"]
+model = "sqrt"
+block = 5
+[peak_shape]
+ions = ["H3[18O]+", "C3H7O+", "C6H4Cl3+"]
+"""
+
+
+@pytest.fixture(scope="module")
+def folder(tmp_path_factory):
+    """A folder with a peak table, a settings file and a raw file of 10 spectra of 30 s."""
+    folder = tmp_path_factory.mktemp("run")
+    (folder / "table.csv").write_text(TABLE, encoding="latin1")
+    (folder / "settings.toml").write_text(SETTINGS, encoding="utf-8")
+    peaks = [(ion_mass(ion), 60000.0) for ion in CALIBRANTS]
+    peaks += [(ion_mass("C2H5O+"), 3000.0), (ion_mass("C7H9+"), 900.0), (ion_mass("C4H9O+"), 1500.0)]
+    expected = synthetic_spectrum(N, CAL.p1, CAL.p2, peaks, 2200.0, baseline=0.05)
+    rng = np.random.default_rng(0)
+    data = rng.poisson(expected, size=(2, 5, 1, N)).astype("f4")
+    with h5py.File(folder / "2023.01.01-00h00m00s.h5", "w") as h5:
+        h5.attrs["NbrWaveforms"] = np.array([857252], dtype="i4")
+        full = h5.create_group("FullSpectra")
+        full.create_dataset("TofData", data=data, compression="gzip", compression_opts=1)
+        full.attrs["Single Ion Signal"] = np.array([0.1], dtype="f4")
+        full.attrs["SampleInterval"] = np.array([1e-10], dtype="f4")
+        full.attrs["MassCalibMode"] = np.array([0], dtype="i4")
+        full.attrs["MassCalibration p1"] = np.array([CAL.p1])
+        full.attrs["MassCalibration p2"] = np.array([CAL.p2])
+        timing = h5.create_group("TimingData")
+        timing.create_dataset("BufTimes", data=np.arange(10, dtype="f8").reshape(2, 5) * 30.0)
+        timing.attrs["TofPeriod"] = np.array([35000])
+        timing.attrs["AcquisitionTimeZero"] = np.array([133334198233010000], dtype="u8")
+        valves = h5.create_group("AddTraces/PTR-Misc")
+        valves.create_dataset("TwInfo", data=np.array([b"DO3_Set[]  "], dtype="S256"))
+        valves.create_dataset("TwData", data=np.ones((2, 5, 1)))
+    return folder
+
+
+def test_process_writes_result_and_review(folder, capsys):
+    assert main(["process", str(folder / "settings.toml"), str(folder / "*.h5")]) == 0
+    assert "10 spectra, 8 peaks" in capsys.readouterr().out
+    with netCDF4.Dataset(folder / "2023.01.01-00h00m00s.fairtof.nc") as data:
+        names = list(data["peak_name"][:])
+        cps = np.asarray(data["cps"][:])
+        assert cps.shape == (10, 8) and data["cps"].units == "s-1"
+        mean = dict(zip(names, cps.mean(axis=0)))
+        assert mean["Acetaldehyde_45"] == pytest.approx(3000.0 / 30.0, rel=0.03)
+        assert mean["Toluene_93"] == pytest.approx(900.0 / 30.0, rel=0.05)
+        assert abs(mean["Absent_120"]) < 0.5
+        assert list(data["peak_remarks"][:])[names.index("Absent_120")] == "not detected"
+        assert np.asarray(data["cps_uncertainty"][:]).shape == (10, 8)
+        assert data["time"].units.startswith("seconds since 1970") and np.allclose(np.diff(data["time"][:]), 30.0)
+        assert data["calibration_residual"].shape == (2, 5) and data["shape"].shape[0] == 3
+        assert data.software.startswith("fairtof ") and len(data.raw_file_sha256) == 64
+        assert "[calibration]" in data.settings and data.peak_table == "table.csv"
+        assert np.all(data["instrument"]["PTR_Misc_DO3_Set"][:] == 1.0)
+    unexplained = (folder / "2023.01.01-00h00m00s.fairtof.unexplained.csv").read_text(encoding="utf-8")
+    assert "Butanone_73" in unexplained and "C4H9O+" in unexplained  # the peak switched off in the table
+    assert len(unexplained.strip().splitlines()) == 2  # the header and that one place
+    assert "not detected" in (folder / "2023.01.01-00h00m00s.fairtof.peak_checks.csv").read_text(encoding="utf-8")
+
+
+def test_skip_existing_output_folder_and_failures(folder, tmp_path, capsys):
+    assert main(["process", str(folder / "settings.toml"), str(folder / "*.h5"), "--skip-existing"]) == 0
+    assert "skipped" in capsys.readouterr().out
+    broken = tmp_path / "broken.h5"
+    broken.write_bytes(b"not a raw file")
+    assert main(["process", str(folder / "settings.toml"), str(broken), "-o", str(tmp_path / "out")]) == 1
+    assert "FAILED" in capsys.readouterr().err
+    assert main(["process", str(folder / "settings.toml"), str(tmp_path / "none*.h5")]) == 2
+
+
+def test_peaks_command_and_settings_errors(folder, tmp_path, capsys):
+    assert main(["peaks", str(folder / "settings.toml"), "--list"]) == 0
+    out = capsys.readouterr().out
+    assert "8 peaks" in out and "1 table rows switched off" in out and "Toluene_93" in out
+    config = load_config(folder / "settings.toml")
+    assert config.block == 5 and config.shape_ions == ("H3[18O]+", "C3H7O+", "C6H4Cl3+") and config.review
+    for wrong, message in [
+        (SETTINGS.replace("block = 5", "blok = 5"), "unknown setting"),
+        (SETTINGS.replace('"H3[18O]+", "C3H7O+", "C6H4Cl3+"]', '"C7H9+"]'), "must be one or more of the"),
+        (SETTINGS.replace('path = "table.csv"', 'path = "missing.csv"'), "peak table not found"),
+        (SETTINGS.replace('"C6H4Cl3+", "C6H4Cl2[37Cl]+"]', '"C6H4Cl3"]'), "must end in"),
+        (SETTINGS + "[extra]\nx = 1\n", "unknown section"),
+    ]:
+        path = folder / "wrong.toml"
+        path.write_text(wrong, encoding="utf-8")
+        with pytest.raises(ValueError, match=message):
+            load_config(path)
+        assert main(["peaks", str(path)]) == 2
+    capsys.readouterr()
+
