@@ -1,13 +1,13 @@
 name: tests
 
-# Runs the test suite (tests/) on every push and pull request to main, on the oldest and the
+# Runs the test suite (tests/) on every push (any branch, so a branch is checked before it is
+# merged) and on pull requests to main, on the oldest and the
 # newest Python the package supports. All tests use synthetic spectra with a known answer; no
 # measurement is needed. Coverage (which lines of src/fairtof the tests ran) is measured in the
 # same run and shown in the job summary; tests/test_regression_pins.py pins the numbers of a
 # complete synthetic run.
 on:
   push:
-    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
