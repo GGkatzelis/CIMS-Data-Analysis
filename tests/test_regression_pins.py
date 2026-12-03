@@ -33,6 +33,9 @@ PINS = Path(__file__).parent / "reference" / "synthetic_run_pins.json"
 UPDATE = os.environ.get("FAIRTOF_UPDATE_PINS") == "1"
 RTOL = 1e-6              # relative, on every number
 ATOL = 1e-6              # times the largest value of the variable: for numbers that are zero but for rounding
+PPM_ATOL = 1e-3          # ppm, for the variables that are a distance from the mass axis: a difference of two nearly
+                         # equal numbers, where the last digits depend on the machine (seen: 1e-5 ppm on GitHub)
+IN_PPM = ("calibration_residual", "calibration_candidate_offset")
 FULL = 400               # variables up to this size are stored value by value, larger ones as a summary
 
 TABLE = """Evaluate;Compound;Formula;m_peak;m_min;m_max;Prim_Ion;Fit_curve;Eval_Type;sensitivity;rate constant;Remarks
@@ -136,7 +139,7 @@ def test_every_number_of_the_result_file_is_the_same(now, reference):
         if "values" in pin:
             old, here = (np.array([np.nan if v is None else v for v in p["values"]]) for p in (pin, new))
             scale = np.nanmax(np.abs(old)) if np.isfinite(old).any() else 0.0
-            if not np.allclose(here, old, rtol=RTOL, atol=ATOL * scale, equal_nan=True):
+            if not np.allclose(here, old, rtol=RTOL, atol=PPM_ATOL if name in IN_PPM else ATOL * scale, equal_nan=True):
                 worst = int(np.nanargmax(np.abs(np.nan_to_num(here - old)) + (np.isnan(here) != np.isnan(old))))
                 moved.append(f"{name}[{worst}]: {old[worst]!r} -> {here[worst]!r}")
         else:

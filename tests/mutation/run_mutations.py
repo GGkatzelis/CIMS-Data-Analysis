@@ -9,7 +9,8 @@ checks. The list of survivors is the list of tests still to write.
     python -X utf8 tests/mutation/run_mutations.py --limit 60  # a sample of 60 mutants
     python -X utf8 tests/mutation/run_mutations.py --report    # what was found so far
 
-Nothing in the repository is changed: the run works on copies in the temp folder. It can be
+Nothing in the repository is changed: the run works on copies in the temp folder, made when it
+starts (the code may be edited meanwhile; results then describe the code as it was). It can be
 stopped at any time (Ctrl+C) and started again; it continues where it was. Three mutants are
 tested at a time (--workers), and Windows is kept from going to sleep while the run is going.
 Results are appended to runs/mutation/results.jsonl, the summary is written to
@@ -199,10 +200,11 @@ def main() -> int:
         timeout = max(180.0, 3.0 * base * len(works) ** 0.5)
         print(f"unchanged code: tests pass in {base:.0f} s; a mutant gets {timeout:.0f} s", flush=True)
 
+        # The source as it is now: the run works on this snapshot, so the code may be edited while it runs.
+        sources = {f: (REPO / f).read_text(encoding="utf-8") for f in TARGETS}
         todo = []
         for f in TARGETS:
-            src = (REPO / f).read_text(encoding="utf-8")
-            todo += [(f, i, kind) for i, kind in _sites(ast.parse(src))]
+            todo += [(f, i, kind) for i, kind in _sites(ast.parse(sources[f]))]
         random.Random(20261203).shuffle(todo)
         done = _done()
         print(f"{len(todo)} mutants in {len(TARGETS)} files, {len(done)} already tried", flush=True)
@@ -218,7 +220,7 @@ def main() -> int:
                     f, i, kind = jobs.get_nowait()
                 except queue.Empty:
                     return
-                original = (REPO / f).read_text(encoding="utf-8")
+                original = sources[f]
                 try:
                     mutated, line, change = _mutate(original, i)
                 except Exception as exc:                # a node that cannot be written back

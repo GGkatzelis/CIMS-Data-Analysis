@@ -106,7 +106,9 @@ def fit_calibration(bins, masses, model="sqrt"):
     p1, p2 = np.polyfit(np.sqrt(masses), bins, 1)
     if model == "sqrt":
         return Calibration(p1, p2)
-    fit = least_squares(lambda p: mass_to_bin(masses, *p) - bins, [p1, p2, 0.5], x_scale=[abs(p1), abs(p2) + 1.0, 0.5])
+    # Iterated to the limit of the number format: stopping earlier leaves differences of 1e-5 ppm between machines.
+    fit = least_squares(lambda p: mass_to_bin(masses, *p) - bins, [p1, p2, 0.5], x_scale=[abs(p1), abs(p2) + 1.0, 0.5],
+                        xtol=1e-15, ftol=1e-15, gtol=1e-15)
     return Calibration(*fit.x)
 
 
