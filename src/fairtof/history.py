@@ -135,7 +135,8 @@ def compare(numbers, start, rows, raw_file="", changed=None):
     question = "Is the file like the files measured before it on this instrument?"
     if len(earlier) < MIN_FILES:
         since = f" since {changed}" if changed else ""
-        return [Check("History", question, f"{len(earlier)} earlier files{since}: too few to say (needs {MIN_FILES})",
+        files = "1 earlier file" if len(earlier) == 1 else f"{len(earlier)} earlier files"
+        return [Check("History", question, f"{files}{since}: too few to say (needs {MIN_FILES})",
                       "for information", True)]
     unusual = []
     for key, (text, allowance, pattern) in QUANTITIES.items():

@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import pytest
 
@@ -78,3 +80,14 @@ def test_candidate_formulas():
     assert "C6H6+" in [f for f, _, _ in candidate_formulas(78.0464, 10.0, radicals=True)]
     for formula, mass, ppm in candidate_formulas(137.13, 100.0):
         assert mass == pytest.approx(ion_mass(formula), abs=1e-9) and abs(ppm) <= 100.0
+
+
+def test_a_listed_peak_beyond_the_recorded_masses_is_not_fitted_and_said_so():
+    masses = np.append(LISTED.masses, 400.0)                           # the spectra end near m/z 354
+    fit = fit_file(FakeRaw(6), masses, [m for m, _ in CALIBRANTS], model="sqrt")
+    assert np.all(np.isnan(fit.cps[:, -1])) and np.all(np.isfinite(fit.cps[:, :-1]))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")                                 # said in the remark, not as a warning
+        checks = peak_checks(fit)
+    assert list(checks[-1].remarks) == ["not fitted (outside the recorded mass range)"]
+    assert not any("not fitted" in remark for check in checks[:-1] for remark in check.remarks)

@@ -176,7 +176,7 @@ def peak_checks(fit, names=None, detection=3.0, max_inflation=2.0, follow_correl
     masses = np.asarray(fit.masses)
     names = list(names) if names is not None else [f"{m:.4f}" for m in masses]
     n = np.sum(np.isfinite(fit.cps), axis=0)
-    mean = np.nanmean(fit.cps, axis=0)
+    mean = np.where(n > 0, np.nansum(fit.cps, axis=0) / np.maximum(n, 1), np.nan)  # nan for a peak that was not fitted
     mean_sigma = np.sqrt(np.nansum(fit.sigma**2, axis=0)) / np.maximum(n, 1)
     width = masses / fit.peak_shape.model.resolution(masses)
     checks = []

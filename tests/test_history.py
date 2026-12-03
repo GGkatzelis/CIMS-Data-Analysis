@@ -43,6 +43,8 @@ def test_too_few_earlier_files_say_nothing():
         check = result(compare(dict(USUAL, resolution=900.0), "2023-08-01T00:00:00", past(count)))
         assert check.passed and "too few to say" in check.result and check.limit == "for information"
     assert not result(compare(dict(USUAL, resolution=900.0), "2023-08-01T00:00:00", past(MIN_FILES))).passed
+    said = [result(compare(USUAL, "2023-08-01T00:00:00", past(count))).result.split(":")[0] for count in (0, 1, 2)]
+    assert said == ["0 earlier files", "1 earlier file", "2 earlier files"]
 
 
 @pytest.mark.parametrize("key, value, shown", [
