@@ -1,0 +1,64 @@
+import numpy as np
+import pytest
+
+from fairtof.masscal import Calibration, peak_position
+from fairtof.peakshape import (DEFAULT_GRID, GAUSSIAN_AREA_PER_HEIGHT, combine_profiles, fit_resolution,
+                               measure_peak_shape, peak_profile)
+from fairtof.synthetic import synthetic_spectrum
+
+N = 320_000
+CAL = Calibration(16854.0, 2935.0)
+MASSES = np.array([21.022086, 39.032651, 59.049141, 180.937310, 182.934360])
+GAUSSIAN = np.exp(-4.0 * np.log(2.0) * DEFAULT_GRID**2)
+
+
+def true_resolution(mass):
+    return 2000.0 + 100.0 * np.log(mass)
+
+
+class FakeRaw:
+    """Stands in for a raw file: noisy synthetic spectra whose peaks drift by 60 ppm."""
+
+    def __init__(self, n_spectra=40):
+        self.n_spectra = n_spectra
+
+    def instrument_calibration(self):
+        return CAL.p1, CAL.p2
+
+    def spectra(self, start, stop):
+        out = []
+        for i in range(start, stop):
+            p1 = CAL.p1 * (1.0 + 30e-6 * i / self.n_spectra)  # 30 ppm in bin = 60 ppm in m/z
+            out.append(synthetic_spectrum(N, p1, CAL.p2, [(m, 3e4) for m in MASSES], true_resolution,
+                                          rng=np.random.default_rng(i)))
+        return np.array(out)
+
+
+def test_profile_of_a_gaussian_peak():
+    spectrum = synthetic_spectrum(N, CAL.p1, CAL.p2, [(59.049141, 1e6)], 2400)
+    profile = peak_profile(spectrum, *peak_position(spectrum, CAL.bin(59.049141), 15))
+    assert np.abs(profile - GAUSSIAN).max() < 0.01
+
+
+def test_combined_shape_ignores_a_neighbour_in_one_profile():
+    contaminated = GAUSSIAN + 0.5 * np.exp(-4.0 * np.log(2.0) * (DEFAULT_GRID - 2.5) ** 2)
+    shape = combine_profiles([GAUSSIAN, GAUSSIAN, contaminated])
+    assert shape.n_profiles == 3
+    assert np.abs(shape.values - GAUSSIAN).max() < 1e-12
+    assert shape.area_per_height == pytest.approx(GAUSSIAN_AREA_PER_HEIGHT, rel=1e-3)
+    assert shape.fwhm() == pytest.approx(1.0, abs=0.01)
+    assert shape(0.0) == pytest.approx(1.0) and shape(9.0) == 0.0
+
+
+def test_resolution_fit():
+    model = fit_resolution(MASSES, np.append(true_resolution(MASSES[:-1]), np.nan))
+    assert model(100.0) == pytest.approx(true_resolution(100.0), rel=1e-9)
+
+
+def test_measure_from_drifting_noisy_file():
+    result = measure_peak_shape(FakeRaw(), MASSES, block=10)
+    assert result.shape.n_profiles == 4 * len(MASSES)
+    assert np.abs(result.shape.values - GAUSSIAN).max() < 0.02
+    assert result.shape.area_per_height == pytest.approx(GAUSSIAN_AREA_PER_HEIGHT, rel=0.02)
+    assert np.allclose(result.resolution_per_ion, true_resolution(MASSES), rtol=0.02)
+    assert result.resolution(100.0) == pytest.approx(true_resolution(100.0), rel=0.02)

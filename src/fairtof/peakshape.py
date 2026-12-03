@@ -1,6 +1,151 @@
-"""Peak shape and resolution as a function of m/z (planned).
+"""Peak shape and resolution as a function of m/z.
 
-Input: an averaged, calibrated, baseline-corrected spectrum and a list of isolated peaks.
-Output: a normalised empirical peak shape and the resolution function R(m/z), each with
-the peaks that were used and rejected.
+All peaks of a time-of-flight spectrum have, to a good approximation, the same shape
+once the bin axis is centred on the peak and divided by its full width at half
+maximum (FWHM). This module measures that common shape from isolated, strong peaks
+and fits how the resolution (m/z divided by FWHM) varies with m/z.
+
+Peak positions drift during a file by a sizeable fraction of the peak width, so the
+shape is collected from short blocks of spectra, each centred on the position found
+in that block, and never from a whole-file average.
+
+The spectra should be baseline-corrected for the far tails of the shape to be right;
+for peaks that are hundreds of times higher than the baseline the effect is small.
 """
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from fairtof.masscal import calibrate_spectrum, Calibration
+
+GAUSSIAN_AREA_PER_HEIGHT = np.sqrt(np.pi / np.log(2.0)) / 2.0  # 1.0645, in units of FWHM
+
+DEFAULT_GRID = np.linspace(-5.0, 5.0, 201)
+
+
+@dataclass(frozen=True)
+class PeakShape:
+    """A peak shape on a grid of (bin - position) / FWHM, scaled to unit apex height.
+
+    ``spread`` is the scatter between the contributing profiles (scaled median
+    absolute deviation) and ``n_profiles`` how many were used.
+    """
+
+    grid: np.ndarray
+    values: np.ndarray
+    spread: np.ndarray
+    n_profiles: int
+
+    @property
+    def area_per_height(self):
+        """Area under the shape in units of FWHM x height (1.0645 for a Gaussian)."""
+        return float(np.sum((self.values[1:] + self.values[:-1]) * np.diff(self.grid)) / 2.0)
+
+    def fwhm(self):
+        """Width of the shape at half height in grid units (close to 1 by construction)."""
+        above = np.flatnonzero(self.values >= 0.5)
+        left, right = above[0], above[-1]
+        x_left = np.interp(0.5, self.values[left - 1 : left + 1], self.grid[left - 1 : left + 1])
+        x_right = np.interp(0.5, self.values[right : right + 2][::-1], self.grid[right : right + 2][::-1])
+        return float(x_right - x_left)
+
+    def __call__(self, x):
+        """Return the shape at ``x`` = (bin - position) / FWHM; zero outside the grid."""
+        return np.interp(x, self.grid, self.values, left=0.0, right=0.0)
+
+
+@dataclass(frozen=True)
+class ResolutionModel:
+    """Resolution R = m/z / FWHM as R = a + b * ln(m/z)."""
+
+    a: float
+    b: float
+
+    def __call__(self, mass):
+        return self.a + self.b * np.log(np.asarray(mass, dtype=float))
+
+
+def peak_profile(spectrum, position, fwhm, grid=DEFAULT_GRID):
+    """Return one peak resampled onto ``grid`` and scaled to unit apex height.
+
+    ``position`` and ``fwhm`` are in bins, as returned by `masscal.peak_position`.
+    """
+    bins = position + grid * fwhm
+    profile = np.interp(bins, np.arange(len(spectrum)), spectrum, left=np.nan, right=np.nan)
+    # Scale by the mean of the points nearest the apex (less noisy than one point),
+    # corrected for the curvature of a Gaussian top over that range.
+    centre = np.abs(grid) <= 0.1
+    top = np.mean(np.exp(-4.0 * np.log(2.0) * grid[centre] ** 2))
+    return profile * top / np.mean(profile[centre])
+
+
+def combine_profiles(profiles, grid=DEFAULT_GRID):
+    """Combine peak profiles into one `PeakShape` using the median at each grid point.
+
+    The median keeps the shape free of neighbouring peaks that appear in only some
+    of the profiles.
+    """
+    profiles = np.asarray(profiles, dtype=float)
+    profiles = profiles[np.all(np.isfinite(profiles), axis=1)]
+    values = np.median(profiles, axis=0)
+    spread = 1.4826 * np.median(np.abs(profiles - values), axis=0)
+    return PeakShape(np.asarray(grid, dtype=float), values / values[np.argmin(np.abs(grid))], spread, len(profiles))
+
+
+def fit_resolution(masses, resolutions):
+    """Fit R = a + b * ln(m/z) through measured resolutions (nan entries are ignored)."""
+    masses, resolutions = np.asarray(masses, dtype=float), np.asarray(resolutions, dtype=float)
+    ok = np.isfinite(resolutions)
+    if ok.sum() < 2:
+        raise ValueError("need at least two peaks with a measured resolution")
+    b, a = np.polyfit(np.log(masses[ok]), resolutions[ok], 1)
+    return ResolutionModel(a, b)
+
+
+@dataclass(frozen=True)
+class PeakShapeResult:
+    """Outcome of `measure_peak_shape`.
+
+    shape : the common shape from all ions and blocks.
+    shape_per_ion : one `PeakShape` per ion (None if the ion was never located), to
+        check that the shape is the same across the mass range.
+    resolution_per_ion : median resolution of each ion over the blocks.
+    resolution_scatter : block-to-block scatter of that resolution.
+    resolution : the fitted `ResolutionModel`.
+    """
+
+    shape: PeakShape
+    shape_per_ion: list
+    resolution_per_ion: np.ndarray
+    resolution_scatter: np.ndarray
+    resolution: ResolutionModel
+
+
+def measure_peak_shape(raw, masses, block=10, model="power", search_ppm=300.0, grid=DEFAULT_GRID):
+    """Measure peak shape and resolution from isolated peaks of a raw file.
+
+    ``masses`` are the m/z of strong, isolated, unsaturated peaks (the mass
+    calibrants are the natural choice). Spectra are averaged in blocks of ``block``.
+    """
+    masses = np.asarray(masses, dtype=float)
+    first_guess = Calibration(*raw.instrument_calibration())
+    profiles = [[] for _ in masses]
+    resolutions = [[] for _ in masses]
+    for start in range(0, raw.n_spectra, block):
+        mean = raw.spectra(start, min(start + block, raw.n_spectra)).mean(axis=0, dtype=float)
+        result = calibrate_spectrum(mean, masses, first_guess, model, search_ppm)
+        cal = result.calibration
+        for i, (position, fwhm) in enumerate(zip(result.bins, result.fwhm_bins)):
+            if not np.isfinite(position):
+                continue
+            profiles[i].append(peak_profile(mean, position, fwhm, grid))
+            width = cal.mass(position + fwhm / 2.0) - cal.mass(position - fwhm / 2.0)
+            resolutions[i].append(masses[i] / width)
+    per_ion = [combine_profiles(p, grid) if p else None for p in profiles]
+    median = np.array([np.median(r) if r else np.nan for r in resolutions])
+    scatter = np.array([1.4826 * np.median(np.abs(np.asarray(r) - np.median(r))) if r else np.nan for r in resolutions])
+    everything = [profile for ion in profiles for profile in ion]
+    return PeakShapeResult(combine_profiles(everything, grid), per_ion, median, scatter, fit_resolution(masses, median))
