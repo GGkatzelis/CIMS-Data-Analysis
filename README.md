@@ -59,7 +59,7 @@ peaks tied to their main peaks) for every spectrum.
 | `examples/` | Example settings file |
 | `src/fairtof/synthetic.py` | Synthetic spectra with known answers, for testing accuracy |
 | `tests/` | Tests (see Development) |
-| `.github/workflows/tests.yml` | Runs the tests on GitHub on every push and pull request to main |
+| `.github/workflows/tests.yml` | Runs the tests on GitHub on every push (any branch) and on pull requests to main |
 | `scripts/` | One-off trial and comparison scripts (OpenTof, IDL) |
 
 ## Development
@@ -71,7 +71,7 @@ python -m pytest --cov           # the same, with the lines no test ran, per fil
 ```
 
 All tests run on synthetic spectra with a known answer (`src/fairtof/synthetic.py`); no measurement
-is needed. GitHub runs them on every push and pull request to main, on the oldest and the newest
+is needed. GitHub runs them on every push and on pull requests to main, on the oldest and the newest
 supported Python. The kinds of test, each guarding against a different kind of mistake:
 
 | Tests | What they catch |

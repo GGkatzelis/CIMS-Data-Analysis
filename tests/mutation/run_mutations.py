@@ -7,6 +7,7 @@ checks. The list of survivors is the list of tests still to write.
 
     python -X utf8 tests/mutation/run_mutations.py --hours 8   # overnight; stops by itself
     python -X utf8 tests/mutation/run_mutations.py --limit 60  # a sample of 60 mutants
+    python -X utf8 tests/mutation/run_mutations.py --only history --hours 1   # one file
     python -X utf8 tests/mutation/run_mutations.py --report    # what was found so far
 
 Nothing in the repository is changed: the run works on copies in the temp folder, made when it
@@ -45,6 +46,7 @@ TARGETS = [
     "src/fairtof/masscal.py", "src/fairtof/baseline.py", "src/fairtof/peakshape.py", "src/fairtof/fit.py",
     "src/fairtof/peaklist.py", "src/fairtof/process.py", "src/fairtof/config.py", "src/fairtof/evaluation.py",
     "src/fairtof/diagnostics.py", "src/fairtof/export.py", "src/fairtof/io/tofdaq.py",
+    "src/fairtof/results.py", "src/fairtof/history.py",
 ]
 # fast tests first: most mutants are killed within seconds and the run stops at the first failure
 TESTS = [
@@ -52,6 +54,7 @@ TESTS = [
     "tests/test_mutation_survivors.py", "tests/test_properties.py", "tests/test_edge_cases.py", "tests/test_regression_pins.py",
     "tests/test_calibrant_selection.py", "tests/test_masscal_fit.py", "tests/test_diagnostics.py", "tests/test_cli.py",
     "tests/test_peakshape.py", "tests/test_evaluation.py", "tests/test_fit.py",
+    "tests/test_history.py", "tests/test_results.py", "tests/test_rare_paths.py",
 ]
 
 CMP = {ast.Lt: ast.LtE, ast.LtE: ast.Lt, ast.Gt: ast.GtE, ast.GtE: ast.Gt, ast.Eq: ast.NotEq, ast.NotEq: ast.Eq}
@@ -183,6 +186,7 @@ def main() -> int:
     ap.add_argument("--hours", type=float, default=8.0, help="stop after this many hours (default 8)")
     ap.add_argument("--limit", type=int, default=0, help="stop after this many mutants (0 = no limit)")
     ap.add_argument("--workers", type=int, default=3, help="mutants tested at the same time (default 3)")
+    ap.add_argument("--only", default="", help="only files whose path contains this text, e.g. history")
     ap.add_argument("--report", action="store_true", help="only write and print the summary")
     a = ap.parse_args()
     if a.report:
@@ -210,7 +214,7 @@ def main() -> int:
         print(f"{len(todo)} mutants in {len(TARGETS)} files, {len(done)} already tried", flush=True)
         stop_at = time.time() + 3600 * a.hours
         jobs: queue.Queue = queue.Queue()
-        for job in [t for t in todo if f"{t[0]}#{t[1]}" not in done][:a.limit or None]:
+        for job in [t for t in todo if f"{t[0]}#{t[1]}" not in done and a.only in t[0]][:a.limit or None]:
             jobs.put(job)
         lock, count = threading.Lock(), [0]
 

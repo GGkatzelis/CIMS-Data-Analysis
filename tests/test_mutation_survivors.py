@@ -106,3 +106,16 @@ def test_settling_ends_when_the_set_is_stable_and_when_it_goes_round_in_a_circle
 
     numbers, settled = _settle(members(1, 1, 0, 0), circle)
     assert settled.tolist() == [True, True, False, False] and len(calls) == 3 and numbers == 3
+
+
+def test_an_ion_is_the_same_as_a_listed_peak_within_one_ppm_and_not_beyond():
+    # catches: the factor 1e6 that turns the relative distance into ppm, changed
+    from fairtof.peaklist import Peak, PeakList
+
+    mass = ion_mass("C3H7O+")
+    for ppm, same in [(0.7, True), (-0.7, True), (1.5, False), (-1.5, False)]:
+        listed = PeakList((Peak("Acetone_59", "C3H7O+", mass * (1 + ppm * 1e-6)),))
+        extended = listed.with_ions(["C3H7O+"])
+        assert len(extended) == (1 if same else 2), ppm
+        assert any("not added: same m/z as Acetone_59" in note for note in extended.notes) == same
+    assert len(listed.with_ions(["C3H7O+"], same_ppm=2.0)) == 1          # the limit is the caller's to set
