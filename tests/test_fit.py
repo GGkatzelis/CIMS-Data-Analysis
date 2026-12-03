@@ -111,3 +111,31 @@ def test_fit_file_returns_cps_for_a_drifting_file():
 def test_two_peaks_at_the_same_mass_are_refused():
     with pytest.raises(ValueError, match="same m/z"):
         fitter([100.0, 100.00001, 137.13])
+
+
+def test_isotope_peak_is_taken_out_of_a_peak_at_the_same_place():
+    # A strong ion at m/z 92 with an isotope peak (7 %) right next to a weak ion at m/z 93.
+    main, weak = 92.0, 93.02
+    satellite = (93.02 + 0.5 * 93.0 / 2200.0, 0.07)
+    truth = [(main, 20000.0), (satellite[0], 0.07 * 20000.0), (weak, 300.0)]
+    data = spectrum(truth)
+    plain, _ = fitter([main, weak]).fit(data)
+    tied = PeakFitter([main, weak], CAL, SHAPE, N, isotope_peaks=[[satellite], []])
+    areas, sigma = tied.fit(data)
+    assert plain[0, 1] > 600.0  # without isotopes the weak ion collects the isotope signal
+    assert areas[0] == pytest.approx([20000.0, 300.0], rel=0.01)
+    assert np.abs(tied.model(areas[0]) - data).max() < 0.01 * data.max()
+    assert sigma[0, 1] > fitter([weak]).fit(spectrum([(weak, 300.0)]))[1][0, 0]  # main peak's uncertainty carried over
+
+
+def test_isotope_peak_inside_the_group_of_its_main_peak_and_without_neighbours():
+    main = 100.0
+    near = (100.0 + 2.0 * FWHM_100, 0.3)  # within the main peak's own fit window
+    far = (102.0, 0.1)  # where nothing else is fitted
+    data = spectrum([(main, 5000.0), (near[0], 1500.0), (far[0], 500.0)])
+    tied = PeakFitter([main], CAL, SHAPE, N, isotope_peaks=[[near, far]])
+    areas, _ = tied.fit(data)
+    assert areas[0, 0] == pytest.approx(5000.0, rel=0.01)
+    assert tied.model(areas[0]).sum() == pytest.approx(7000.0, rel=0.01)
+    with pytest.raises(ValueError, match="heavier"):
+        PeakFitter([main], CAL, SHAPE, N, isotope_peaks=[[(99.0, 0.1)]])

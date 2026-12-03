@@ -9,6 +9,10 @@ Peaks whose fit windows overlap are solved together as one group; groups do not
 influence each other. The matrices depend only on the calibration, so they are
 built once for a block of spectra and then applied to every spectrum of the block.
 
+Isotope peaks are not fitted as peaks of their own. Each is tied to its main peak
+with the natural abundance ratio, so that its signal is removed from whatever else
+lies at that mass.
+
 Areas are not forced to be positive: a peak that is absent gives areas scattered
 around zero, so that averages over time are not biased upwards.
 
@@ -39,6 +43,12 @@ class PeakFitter:
     peak_shape : `peakshape.PeakShapeModel`, giving shape and resolution at each m/z.
     n_samples : number of bins of the spectra.
     half_window : each peak is fitted over this many FWHM on either side of its centre.
+    isotope_peaks : for each peak a list of (m/z, ratio) of its isotope peaks, as
+        returned by `peaklist.PeakList.isotope_peaks`. Each isotope peak is tied to
+        its main peak with the given area ratio: it adds no unknown, and its signal
+        is taken out of whatever else is fitted at that place. The area returned for
+        a peak is that of the main peak alone. Isotope peaks must be heavier than
+        their main peak.
 
     Attributes
     ----------
@@ -49,14 +59,11 @@ class PeakFitter:
         areas are returned as nan.
     """
 
-    def __init__(self, masses, calibration, peak_shape, n_samples, half_window=4.0):
+    def __init__(self, masses, calibration, peak_shape, n_samples, half_window=4.0, isotope_peaks=None):
         self.masses = np.asarray(masses, dtype=float)
         self.n_samples = n_samples
-        position = np.asarray(calibration.bin(self.masses), dtype=float)
-        half_fwhm_mass = self.masses / peak_shape.resolution(self.masses) / 2.0
-        fwhm = np.asarray(calibration.bin(self.masses + half_fwhm_mass) - calibration.bin(self.masses - half_fwhm_mass))
-        low = np.floor(position - half_window * fwhm).astype(int)
-        high = np.ceil(position + half_window * fwhm).astype(int) + 1
+        self._calibration, self._peak_shape, self._half_window = calibration, peak_shape, half_window
+        position, fwhm, low, high = self._place(self.masses)
         self.inside = (low >= 0) & (high <= n_samples)
 
         order = np.argsort(position)
@@ -68,30 +75,82 @@ class PeakFitter:
             twins = self.masses[order[1:]][gap < 0.02]
             raise ValueError(f"peaks at the same m/z cannot be fitted separately: {twins.tolist()}")
 
-        # Group peaks with overlapping windows, then build each group's matrix: one
+        # Group peaks with overlapping windows. Each group gets a matrix with one
         # column per peak holding that peak with unit area, so the fitted
         # coefficients are areas (sums of spectrum values).
-        self._groups = []
-        members, group_high = [], None
+        groups, members, group_high = [], [], None
         for k in order[self.inside[order]]:
             if members and low[k] >= group_high:
-                self._groups.append(self._build(members, low, high, position, fwhm, peak_shape))
+                groups.append(members)
                 members = []
             members.append(k)
             group_high = high[k] if len(members) == 1 else max(group_high, high[k])
         if members:
-            self._groups.append(self._build(members, low, high, position, fwhm, peak_shape))
+            groups.append(members)
+        group_of = {}
+        self._groups = []
+        for index, members in enumerate(groups):
+            members = np.asarray(members)
+            first, last = low[members].min(), high[members].max()
+            design = np.zeros((last - first, len(members)))
+            for column, k in enumerate(members):
+                design[low[k] - first : high[k] - first, column] = self._unit_peak(self.masses[k], position[k], fwhm[k], low[k], high[k])
+                group_of[k] = (index, column)
+            self._groups.append({"members": members, "first": first, "last": last, "design": design, "tied": []})
 
-    def _build(self, members, low, high, position, fwhm, peak_shape):
-        members = np.asarray(members)
-        first, last = low[members].min(), high[members].max()
-        bins = np.arange(first, last)
-        design = np.zeros((len(bins), len(members)))
-        for column, k in enumerate(members):
-            window = slice(low[k] - first, high[k] - first)
-            shape = peak_shape.shape(self.masses[k])
-            design[window, column] = shape((bins[window] - position[k]) / fwhm[k]) / (fwhm[k] * shape.area_per_height)
-        return members, first, last, design, np.linalg.pinv(design, rcond=1e-8)
+        # Isotope peaks. The part of one that lies inside its main peak's own group
+        # goes into that peak's column. Any other part is kept as a "tied" piece: it
+        # is subtracted from the group it falls into (always a group of higher mass,
+        # fitted later) and added to the model spectrum.
+        self._loose = []  # tied pieces as (main peak, first bin, values per unit area of the main peak)
+        firsts = np.array([g["first"] for g in self._groups])
+        lasts = np.array([g["last"] for g in self._groups])
+        for k, satellites in enumerate(isotope_peaks or []):
+            if k not in group_of or not satellites:
+                continue
+            sat_mass = np.array([m for m, _ in satellites])
+            if np.any(sat_mass <= self.masses[k]):
+                raise ValueError(f"isotope peaks must be heavier than their main peak at {self.masses[k]}")
+            sat_pos, sat_fwhm, sat_low, sat_high = self._place(sat_mass)
+            own, column = group_of[k]
+            for (mass, ratio), pos, width, lo, hi in zip(satellites, sat_pos, sat_fwhm, sat_low, sat_high):
+                lo, hi = max(lo, 0), min(hi, n_samples)
+                if hi <= lo:
+                    continue
+                values = ratio * self._unit_peak(mass, pos, width, lo, hi)
+                group = self._groups[own]
+                a, b = max(lo, group["first"]), min(hi, group["last"])
+                pieces = [(lo, hi)]
+                if b > a:
+                    group["design"][a - group["first"] : b - group["first"], column] += values[a - lo : b - lo]
+                    pieces = [(lo, a), (b, hi)]
+                for a, b in pieces:
+                    if b <= a:
+                        continue
+                    self._loose.append((k, a, values[a - lo : b - lo]))
+                    for index in np.flatnonzero((firsts < b) & (lasts > a)):
+                        if index > own:
+                            other = self._groups[index]
+                            c, d = max(a, other["first"]), min(b, other["last"])
+                            other["tied"].append((k, c - other["first"], values[c - lo : d - lo]))
+        for group in self._groups:
+            group["solve"] = np.linalg.pinv(group["design"], rcond=1e-8)
+            # How much of each tied piece the group's peaks would otherwise pick up.
+            group["leak"] = [(k, group["solve"][:, at : at + len(v)] @ v) for k, at, v in group["tied"]]
+
+    def _place(self, masses):
+        """Return position, FWHM (both in bins) and the first and last+1 bin of the fit window of peaks."""
+        position = np.asarray(self._calibration.bin(masses), dtype=float)
+        half = masses / self._peak_shape.resolution(masses) / 2.0
+        fwhm = np.asarray(self._calibration.bin(masses + half) - self._calibration.bin(masses - half))
+        low = np.floor(position - self._half_window * fwhm).astype(int)
+        high = np.ceil(position + self._half_window * fwhm).astype(int) + 1
+        return position, fwhm, low, high
+
+    def _unit_peak(self, mass, position, fwhm, low, high):
+        """Return a peak of unit area sampled on bins ``low`` to ``high`` (exclusive)."""
+        shape = self._peak_shape.shape(mass)
+        return shape((np.arange(low, high) - position) / fwhm) / (fwhm * shape.area_per_height)
 
     def fit(self, spectra, baseline=None, units_per_ion=1.0):
         """Return (areas, sigma), each of shape (n_spectra, n_peaks).
@@ -106,21 +165,32 @@ class PeakFitter:
         base = np.zeros(self.n_samples) if baseline is None else np.asarray(baseline, dtype=float)
         areas = np.full((len(spectra), len(self.masses)), np.nan)
         sigma = np.full_like(areas, np.nan)
-        for members, first, last, design, solve in self._groups:
-            group = spectra[:, first:last] - base[first:last]
-            group_areas = group @ solve.T
+        for group in self._groups:  # in order of mass, so main peaks come before their isotope peaks
+            members, first, last = group["members"], group["first"], group["last"]
+            design, solve = group["design"], group["solve"]
+            group_areas = (spectra[:, first:last] - base[first:last]) @ solve.T
             # Counting variance of each bin from the fitted model plus baseline
             # (not from the noisy data, which would bias weak peaks).
-            expected = np.clip(group_areas @ design.T + base[first:last], 0.0, None)
+            expected = np.tile(base[first:last], (len(spectra), 1))
+            variance = np.zeros_like(group_areas)
+            for (k, at, values), (_, leak) in zip(group["tied"], group["leak"]):
+                group_areas -= areas[:, [k]] * leak
+                expected[:, at : at + len(values)] += areas[:, [k]] * values
+                variance += (sigma[:, [k]] * leak) ** 2
+            expected += group_areas @ design.T
+            variance += (np.clip(expected, 0.0, None) * units_per_ion) @ (solve**2).T
             areas[:, members] = group_areas
-            sigma[:, members] = np.sqrt((expected * units_per_ion) @ (solve**2).T)
+            sigma[:, members] = np.sqrt(variance)
         return areas, sigma
 
     def model(self, areas):
-        """Return the fitted spectrum (without baseline) for one row of ``areas``."""
+        """Return the fitted spectrum (without baseline) for one row of ``areas``, isotope peaks included."""
+        areas = np.nan_to_num(np.asarray(areas, dtype=float))
         out = np.zeros(self.n_samples)
-        for members, first, last, design, _ in self._groups:
-            out[first:last] += design @ np.nan_to_num(np.asarray(areas, dtype=float)[members])
+        for group in self._groups:
+            out[group["first"] : group["last"]] += group["design"] @ areas[group["members"]]
+        for k, at, values in self._loose:
+            out[at : at + len(values)] += areas[k] * values
         return out
 
 
@@ -146,8 +216,8 @@ class FileFit:
     calibration_residual_ppm: np.ndarray
 
 
-def fit_file(raw, masses, calibrant_masses, shape_masses=None, block=10, model="power", search_ppm=300.0,
-             half_window=4.0, peak_shape=None):
+def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=None, block=10, model="power",
+             search_ppm=300.0, half_window=4.0, peak_shape=None):
     """Turn a raw file into ions per second for every peak at ``masses``.
 
     The file is processed in blocks of ``block`` spectra. For each block the mean
@@ -155,7 +225,9 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, block=10, model="
     baseline; every spectrum of the block is then fitted on its own. The peak shape
     and resolution are measured first, over the whole file, from those calibrants
     that are listed in ``shape_masses`` (default: all of them), unless a
-    `peakshape.PeakShapeResult` is passed as ``peak_shape``.
+    `peakshape.PeakShapeResult` is passed as ``peak_shape``. ``isotope_peaks`` lists
+    the isotope peaks of each peak (see `PeakFitter`); pass
+    ``peak_list.isotope_peaks()`` to have them accounted for.
     """
     masses = np.asarray(masses, dtype=float)
     calibrant_masses = np.asarray(calibrant_masses, dtype=float)
@@ -171,7 +243,7 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, block=10, model="
         mean = spectra.mean(axis=0)
         calibrated = calibrate_spectrum(mean, calibrant_masses, first_guess, model, search_ppm)
         baseline = measure_baseline(mean, calibrated.calibration).spectrum(raw.n_samples)
-        fitter = PeakFitter(masses, calibrated.calibration, peak_shape.model, raw.n_samples, half_window)
+        fitter = PeakFitter(masses, calibrated.calibration, peak_shape.model, raw.n_samples, half_window, isotope_peaks)
         areas, area_sigma = fitter.fit(spectra, baseline, raw.units_per_ion)
         cps[start:stop] = areas * raw.counts_to_cps
         sigma[start:stop] = area_sigma * raw.counts_to_cps

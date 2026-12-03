@@ -35,31 +35,85 @@ ISOTOPE_MASS = {
     "I": 126.9044726,
 }
 
+# Heavier stable isotopes of each element as (name in ISOTOPE_MASS, abundance relative
+# to the lightest, most abundant isotope). Source: IUPAC representative isotopic
+# compositions. Elements not listed here (F, P, I) have one stable isotope; for
+# others (e.g. Fe) no isotope peaks are generated.
+HEAVY_ISOTOPES = {
+    "H": [("2H", 0.000115 / 0.999885)],
+    "C": [("13C", 0.0107 / 0.9893)],
+    "N": [("15N", 0.00364 / 0.99636)],
+    "O": [("17O", 0.00038 / 0.99757), ("18O", 0.00205 / 0.99757)],
+    "Si": [("29Si", 0.04685 / 0.92223), ("30Si", 0.03092 / 0.92223)],
+    "S": [("33S", 0.0075 / 0.9499), ("34S", 0.0425 / 0.9499)],
+    "Cl": [("37Cl", 0.2424 / 0.7576)],
+    "Br": [("81Br", 0.4931 / 0.5069)],
+}
+
 _TOKEN = re.compile(r"\[(\d*[A-Z][a-z]?)\](\d*)|([A-Z][a-z]?)(\d*)")
 
 
-def ion_mass(formula):
-    """Return the exact m/z of a singly charged ion formula such as "C3H7O+" or "H3[18O]+".
+def parse_formula(formula):
+    """Return ({element or isotope: number of atoms}, charge sign) of an ion formula.
 
-    Isotopes other than the most abundant one are written in brackets. The formula
-    must end in "+" or "-"; the electron mass is subtracted or added accordingly.
+    Isotopes other than the most abundant one are written in brackets, as in
+    "H3[18O]+", and are returned under their own name ("18O"). The formula must end
+    in "+" or "-".
     """
     text = formula.strip()
     if text[-1:] not in "+-" or not text[:-1]:
         raise ValueError(f"ion formula must end in + or -: {formula!r}")
     body, charge = text[:-1], text[-1]
-    total, position = 0.0, 0
+    atoms, position = {}, 0
     for match in _TOKEN.finditer(body):
         if match.start() != position:
             break
         symbol, count = (match.group(1), match.group(2)) if match.group(1) else (match.group(3), match.group(4))
         if symbol not in ISOTOPE_MASS:
             raise ValueError(f"unknown element or isotope {symbol!r} in {formula!r}")
-        total += ISOTOPE_MASS[symbol] * (int(count) if count else 1)
+        atoms[symbol] = atoms.get(symbol, 0) + (int(count) if count else 1)
         position = match.end()
     if position != len(body):
         raise ValueError(f"cannot read {formula!r} at {body[position:]!r}")
-    return total - ELECTRON_MASS if charge == "+" else total + ELECTRON_MASS
+    return atoms, (1 if charge == "+" else -1)
+
+
+def ion_mass(formula):
+    """Return the exact m/z of a singly charged ion formula such as "C3H7O+" or "H3[18O]+".
+
+    The electron mass is subtracted for "+" and added for "-".
+    """
+    atoms, charge = parse_formula(formula)
+    return sum(ISOTOPE_MASS[symbol] * count for symbol, count in atoms.items()) - charge * ELECTRON_MASS
+
+
+def isotope_peaks(formula, threshold=1e-4):
+    """Return the heavier isotope peaks of an ion as a list of (m/z, ratio to the main peak).
+
+    The main peak is the one made of the lightest isotopes only, as the formula is
+    written. Every combination of heavier isotopes whose abundance relative to the
+    main peak is at least ``threshold`` is returned, in order of m/z. A formula that
+    names isotopes in brackets describes one such combination itself and gets none.
+    """
+    atoms, _ = parse_formula(formula)
+    if any(symbol[0].isdigit() or symbol == "D" for symbol in atoms):
+        return []
+    main = ion_mass(formula)
+    combined = [(0.0, 1.0)]  # (mass above the main peak, ratio to the main peak)
+    for symbol, count in atoms.items():
+        heavy = [(ISOTOPE_MASS[name] - ISOTOPE_MASS[symbol], ratio) for name, ratio in HEAVY_ISOTOPES.get(symbol, [])]
+        element = [(0.0, 1.0, count)]  # (extra mass, ratio, atoms still light)
+        for extra, ratio in heavy:
+            grown = []
+            for mass, weight, light in element:
+                k, term = 0, weight
+                while term >= threshold and k <= light:
+                    grown.append((mass + k * extra, term, light - k))
+                    term *= ratio * (light - k) / (k + 1)  # one more atom of this isotope
+                    k += 1
+            element = grown
+        combined = [(m1 + m2, w1 * w2) for m1, w1 in combined for m2, w2, _ in element if w1 * w2 >= threshold]
+    return sorted((main + extra, ratio) for extra, ratio in combined if extra > 0.0)
 
 
 @dataclass(frozen=True)
@@ -113,6 +167,25 @@ class PeakList:
             else:
                 peaks.append(Peak(formula, formula, mass))
         return PeakList(tuple(sorted(peaks, key=lambda p: p.mass)), tuple(notes))
+
+    def isotope_peaks(self, threshold=1e-4, same_ppm=1.0):
+        """Return, for each peak, its isotope peaks as a list of (m/z, ratio to the peak).
+
+        Peaks without a readable formula, or whose mass is not that of their formula
+        (see `read_peak_table`), get none. An isotope peak that is itself in the list
+        (within ``same_ppm``) is left out, because it is fitted there on its own.
+        """
+        listed = self.masses
+        result = []
+        for peak in self.peaks:
+            try:
+                trusted = abs(ion_mass(peak.formula) / peak.mass - 1.0) * 1e6 <= same_ppm
+                satellites = isotope_peaks(peak.formula, threshold) if trusted else []
+            except ValueError:
+                satellites = []
+            result.append([(mass, ratio) for mass, ratio in satellites
+                           if not np.any(np.abs(listed / mass - 1.0) * 1e6 <= same_ppm)])
+        return result
 
 
 def read_peak_table(path, mode=1, tolerance_ppm=50.0):

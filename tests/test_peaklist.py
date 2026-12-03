@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from fairtof.peaklist import ion_mass, read_peak_table
+from fairtof.peaklist import Peak, PeakList, ion_mass, isotope_peaks, read_peak_table
 
 
 @pytest.mark.parametrize("formula, expected", [
@@ -77,3 +77,35 @@ def test_read_peak_table_notes_duplicates_and_refuses_other_files(tmp_path):
     other.write_text("a;b;c\n1;2;3\n")
     with pytest.raises(ValueError):
         read_peak_table(other)
+
+
+def test_isotope_peaks_of_trichlorobenzene():
+    peaks = dict((round(mass, 3), ratio) for mass, ratio in isotope_peaks("C6H4Cl3+", threshold=1e-3))
+    r = 0.2424 / 0.7576
+    assert peaks[182.934] == pytest.approx(3 * r, rel=1e-6)
+    assert peaks[184.931] == pytest.approx(3 * r * r, rel=1e-6)
+    assert peaks[186.928] == pytest.approx(r**3, rel=1e-6)
+    assert peaks[181.941] == pytest.approx(6 * 0.0107 / 0.9893, rel=1e-6)  # one 13C
+    assert peaks[183.938] == pytest.approx(3 * r * 6 * 0.0107 / 0.9893, rel=1e-6)  # one 37Cl and one 13C
+    assert all(mass > 180.94 for mass in peaks)
+
+
+def test_isotope_peaks_small_ions_and_threshold():
+    acetaldehyde = isotope_peaks("C2H5O+", threshold=1e-3)
+    assert [round(m, 4) for m, _ in acetaldehyde] == [46.0368, 47.0377]  # 13C and 18O
+    assert acetaldehyde[0][1] == pytest.approx(2 * 0.0107 / 0.9893, rel=1e-6)
+    assert len(isotope_peaks("C2H5O+", threshold=1e-4)) > 2  # now also 2H and 17O
+    assert isotope_peaks("H3[18O]+") == [] and isotope_peaks("I-") == []
+    total = 1.0 + sum(ratio for _, ratio in isotope_peaks("C10H17+", threshold=1e-9))
+    assert 1.0 / total == pytest.approx(0.9893**10 * 0.999885**17, rel=1e-6)  # share of the main peak
+
+
+def test_peak_list_leaves_out_isotope_peaks_that_are_listed():
+    listed = PeakList((Peak("TCB_181", "C6H4Cl3+", ion_mass("C6H4Cl3+")),
+                       Peak("TCB_183", "C6H4Cl2[37Cl]+", ion_mass("C6H4Cl2[37Cl]+")),
+                       Peak("no formula", "", 100.0), Peak("formula of another ion", "C6H7O+", 111.044)))
+    first, second, third, fourth = listed.isotope_peaks(threshold=1e-3)
+    assert fourth == []
+    assert not any(abs(mass - 182.934) < 0.001 for mass, _ in first)
+    assert any(abs(mass - 184.931) < 0.001 for mass, _ in first)
+    assert second == [] and third == []
