@@ -11,6 +11,7 @@ fairtof peaks    settings.toml                       # show the peak list and no
 fairtof process  settings.toml  raw/*.h5 -o results  # process raw files
 fairtof process  settings.toml  raw/*.h5 -o results --skip-existing   # only files not yet done
 fairtof process  settings.toml  raw/*.h5 -o results --report          # also write a quality report
+fairtof view     results/file.fairtof.nc             # look through a processed file in a window
 ```
 
 All settings are in one text file; `examples/ptr_h3o.toml` is a commented example. For each
@@ -18,11 +19,15 @@ raw file these files are written:
 
 | File | Content |
 |---|---|
-| `<raw name>.fairtof.nc` | NetCDF: counts per second and uncertainty per peak and spectrum, the peak list, calibration residuals, measured peak shape and resolution, the instrument channels, and the provenance (software version, the full settings, checksums of raw file and peak table) |
+| `<raw name>.fairtof.nc` | NetCDF: counts per second and uncertainty per peak and spectrum, the peak list, the mass axis of each block with its calibration ions and their residuals, the baseline, the file averages of signal and fit, measured peak shape and resolution, quality numbers per peak, the checks, signal the fit left over, the instrument channels, and the provenance (software version, the full settings, checksums of raw file and peak table) |
 | `<raw name>.fairtof.unexplained.csv` | Signal the fit left over, with switched-off table rows and candidate formulas at that mass |
 | `<raw name>.fairtof.peak_checks.csv` | Every listed peak with remarks where it is not detected, negative or not separable from a neighbour |
 | `<raw name>.fairtof.evaluation.csv` | Quality numbers per peak: measured position and width of strong separate peaks, share of the signal the fit does not reproduce, scatter against counting uncertainty |
 | `<raw name>.fairtof.report.html` | With `--report` (needs matplotlib): the checks of mass calibration, mass assignment, peak shape, peak fit, baseline, uncertainty and isotope ratios, with figures |
+
+`fairtof view` (needs PyQt6 and matplotlib: `pip install -e .[viewer]`) opens a result file in a window: the checks of each
+processing step, mass calibration, baseline and peak shape, every unit mass with the part of each fitted peak, and every
+ion with its time series and all its numbers. It reads the result file only and changes nothing.
 
 The counts per second are the ions counted in each peak. No correction for duty cycle,
 detector dead time or transmission is applied.
@@ -46,6 +51,8 @@ peaks tied to their main peaks) for every spectrum.
 | `src/fairtof/evaluation.py` | Checks of each processing step, computed from the file itself |
 | `src/fairtof/report.py` | Quality report with figures (HTML) |
 | `src/fairtof/export.py` | Result files with provenance |
+| `src/fairtof/results.py` | Reads a result file back: every number of an ion, the part of each peak in the averaged signal |
+| `src/fairtof/viewer/` | Window to look through a processed file (`fairtof view`); its figures also work from a script |
 | `src/fairtof/config.py`, `process.py`, `cli.py` | Settings file, one file start to finish, command line |
 | `examples/` | Example settings file |
 | `src/fairtof/synthetic.py` | Synthetic spectra with known answers, for testing accuracy |

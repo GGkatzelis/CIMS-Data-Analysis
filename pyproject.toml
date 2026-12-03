@@ -17,7 +17,8 @@ fairtof = "fairtof.cli:main"
 [project.optional-dependencies]
 report = ["matplotlib>=3.8"]
 # tests: python -m pytest; with coverage: python -m pytest --cov (lines no test ran, per file)
-dev = ["pytest>=8", "pytest-cov>=5", "hypothesis>=6.100", "matplotlib>=3.8"]
+viewer = ["PyQt6>=6.5,<7.0", "matplotlib>=3.8"]    # the window of "fairtof view"
+dev = ["pytest>=8", "pytest-cov>=5", "hypothesis>=6.100", "matplotlib>=3.8", "PyQt6>=6.5,<7.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -61,6 +61,14 @@ def _peaks(arguments):
     return 0
 
 
+def _view(arguments):
+    from fairtof.viewer import main as view
+
+    if arguments.result is not None and not Path(arguments.result).is_file():
+        raise ValueError(f"no such result file: {arguments.result}")
+    return view(arguments.result)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="fairtof", description="Process time-of-flight mass spectra to counts per second.")
     parser.add_argument("--version", action="version", version=f"fairtof {fairtof.__version__}")
@@ -79,10 +87,14 @@ def main(argv=None):
     peaks.add_argument("--list", action="store_true", help="also print every peak")
     peaks.set_defaults(run=_peaks)
 
+    view = commands.add_parser("view", help="look through a processed file in a window (needs PyQt6 and matplotlib)")
+    view.add_argument("result", nargs="?", help="result file (.fairtof.nc); without it the window opens empty")
+    view.set_defaults(run=_view)
+
     arguments = parser.parse_args(argv)
     try:
         return arguments.run(arguments)
-    except (ValueError, OSError) as problem:
+    except (ValueError, OSError, RuntimeError) as problem:
         print(f"error: {problem}", file=sys.stderr)
         return 2
 

@@ -34,6 +34,7 @@ jobs:
         env:
           PYTHONUTF8: "1"
           MPLBACKEND: Agg
+          QT_QPA_PLATFORM: offscreen   # the viewer window is tested without a screen
         shell: bash
         run: python -m pytest -q -rfE -m "not slow" --durations=25 --cov --cov-report=term --cov-report=xml 2>&1 | tee pytest.log
       # The tests that failed, with the reason of each, on the page of the run (no need to open the log)
