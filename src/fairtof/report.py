@@ -64,14 +64,32 @@ def _clipped(axis, x, y, limit, color, label, names=None, marker="o", annotate=T
 
 
 def _figure_calibration(plt, fit, formulas):
+    """Per calibration ion: median residual (dot) and the range holding 90 % of the blocks (bar)."""
+    residual = fit.calibration_residual_ppm
+    labels = [f"{formulas[k]}  ({mass:.3f})" if formulas else f"m/z {mass:.3f}" for k, mass in enumerate(fit.calibrant_masses)]
+    rows = np.arange(len(labels))[::-1]
+    with np.errstate(all="ignore"):
+        low, middle, high = np.nanpercentile(residual, [5, 50, 95], axis=0)
+    figure, axis = plt.subplots(figsize=(8, 0.9 + 0.3 * len(labels)))
+    axis.axvline(0, color=AXIS, linewidth=0.8)
+    axis.hlines(rows, low, high, color=SERIES[0], linewidth=2.5, alpha=0.45)
+    axis.plot(middle, rows, "o", color=SERIES[0], markeredgecolor="white", markeredgewidth=1.0)
+    axis.set_yticks(rows, labels)
+    axis.set_ylim(-0.7, len(labels) - 0.3)
+    axis.tick_params(axis="y", colors=INK)
+    axis.grid(axis="y", visible=False)
+    axis.set(xlabel="residual (ppm)", title="Calibration ions: distance from the fitted mass axis (dot: median, bar: 90 % of the blocks)")
+    return _png(plt, figure)
+
+
+def _figure_calibration_time(plt, fit):
     hours = (fit.time[fit.block_start] - fit.time[0]) / np.timedelta64(1, "h")
-    figure, axis = plt.subplots(figsize=(8, 3.2))
-    for k, mass in enumerate(fit.calibrant_masses):
-        label = f"{formulas[k]}  (m/z {mass:.3f})" if formulas else f"m/z {mass:.3f}"
-        axis.plot(hours, fit.calibration_residual_ppm[:, k], color=SERIES[k % len(SERIES)], label=label, linewidth=1.2)
-    axis.axhline(0, color=AXIS, linewidth=0.8)
-    axis.set(xlabel="hours since start of file", ylabel="residual (ppm)", title="Calibration ions: distance from the fitted mass axis")
-    axis.legend(loc="center left", bbox_to_anchor=(1.01, 0.5))
+    with np.errstate(all="ignore"):
+        worst = np.nanmax(np.abs(fit.calibration_residual_ppm), axis=1)
+    figure, axis = plt.subplots(figsize=(8, 2.6))
+    axis.plot(hours, worst, color=SERIES[0])
+    axis.set(xlabel="hours since start of file", ylabel="largest residual (ppm)", ylim=(0, None),
+             title="Largest residual among the calibration ions in each block")
     return _png(plt, figure)
 
 
@@ -236,6 +254,19 @@ def _table(header, rows, numeric=()):
     return f"<table><thead><tr>{cells}</tr></thead><tbody>{body}</tbody></table>"
 
 
+def _candidates_table(candidates, selection):
+    rows = [(formula, f"{mass:.4f}", '<span class="s good">\u2713 used</span>' if used else '<span class="s info">\u2013 not used</span>',
+             remark, _number(ions, ".3g"), _number(resolution, ".0f"), _number(offset, "+.1f"))
+            for formula, mass, used, remark, ions, resolution, offset in zip(
+                candidates, selection.masses, selection.used, selection.remark, selection.ions, selection.resolution,
+                selection.offset_ppm)]
+    return ("<p>The calibration ions were chosen for this file from the candidates in the settings: an ion is used if it is "
+            "present, strong, of normal width and on the mass axis that the others define. "
+            f"{int(selection.used.sum())} of {len(rows)} qualified.</p><div class=wrap>"
+            + _table(["Candidate", "m/z", "", "Why not", "ions per block", "resolution", "offset (ppm)"], rows, numeric=(1, 4, 5, 6))
+            + "</div>")
+
+
 def _status(passed, informative):
     if passed is None:
         return '<span class="s none">○ not tested</span>'
@@ -262,13 +293,16 @@ th{color:#666;font-weight:600} .n{text-align:right;font-variant-numeric:tabular-
 """
 
 
-def write_report(path, title, fit, peak_list, evaluation, calibration_ions=(), unexplained=None, doubtful=None):
+def write_report(path, title, fit, peak_list, evaluation, calibration_ions=(), unexplained=None, doubtful=None,
+                 candidates=(), selection=None):
     """Write the quality report of one file as HTML; return the path.
 
     ``title`` names the raw file. ``calibration_ions`` are the formulas of the
     calibration ions, for the legend. ``unexplained`` (from
     `diagnostics.unexplained_signal`) and ``doubtful`` (from
-    `diagnostics.peak_checks`), if given, are summarised too.
+    `diagnostics.peak_checks`), if given, are summarised too. ``candidates`` and
+    ``selection`` (formulas and `masscal.CalibrantSelection`) add the table of ions
+    that were offered as calibration ions and which of them qualified.
     """
     plt = _pyplot()
     ev = evaluation
@@ -293,7 +327,9 @@ def write_report(path, title, fit, peak_list, evaluation, calibration_ions=(), u
                "<p>The calibration ions define the mass axis, so their residuals only show that the axis fits them. The "
                "independent test is the position of strong peaks that were not used: a peak far from zero is either not the "
                "ion the list says, or has a neighbour that is missing from the list.</p>"
-               + image(_figure_calibration(plt, fit, list(calibration_ions)), "Calibration residuals during the file")
+               + image(_figure_calibration(plt, fit, list(calibration_ions)), "Calibration residuals per ion")
+               + image(_figure_calibration_time(plt, fit), "Largest calibration residual during the file")
+               + (_candidates_table(candidates, selection) if selection is not None else "")
                + image(_figure_mass_error(plt, fit, ev), "Mass error against m/z"))
     free = [p for p in ev.peaks if p.independent]
     out.append("<details><summary>Table: strong, separate peaks</summary><div class=wrap>" + _table(

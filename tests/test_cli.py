@@ -66,7 +66,8 @@ def folder(tmp_path_factory):
 
 def test_process_writes_result_and_review(folder, capsys):
     assert main(["process", str(folder / "settings.toml"), str(folder / "*.h5")]) == 0
-    assert "10 spectra, 8 peaks" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "10 spectra, 8 peaks" in out and "6 of 8 calibration ions used" in out
     with netCDF4.Dataset(folder / "2023.01.01-00h00m00s.fairtof.nc") as data:
         names = list(data["peak_name"][:])
         cps = np.asarray(data["cps"][:])
@@ -78,7 +79,15 @@ def test_process_writes_result_and_review(folder, capsys):
         assert list(data["peak_remarks"][:])[names.index("Absent_120")] == "not detected"
         assert np.asarray(data["cps_uncertainty"][:]).shape == (10, 8)
         assert data["time"].units.startswith("seconds since 1970") and np.allclose(np.diff(data["time"][:]), 30.0)
-        assert data["calibration_residual"].shape == (2, 5) and data["shape"].shape[0] == 3
+        assert data["shape"].shape[0] == 3
+        # The five ions of the settings, then the peak-list rows with a formula: all are tested.
+        candidates = dict(zip(data["calibration_candidate_name"][:], zip(data["calibration_candidate_used"][:],
+                                                                          data["calibration_candidate_remark"][:])))
+        assert list(candidates)[:5] == ["H3[18O]+", "H5[18O]O+", "C3H7O+", "C6H4Cl3+", "C6H4Cl2[37Cl]+"]
+        assert all(candidates[name] == (1, "") for name in list(candidates)[:5] + ["Acetaldehyde_45"])
+        assert candidates["Absent_120"][0] == 0 and candidates["Toluene_93"][1].startswith("too weak")
+        assert data.calibration_ions.count(",") == 5 and data["calibration_residual"].shape == (2, 6)
+        assert data.peak_shape_ions == "H3[18O]+, C3H7O+, C6H4Cl3+"
         assert data.software.startswith("fairtof ") and len(data.raw_file_sha256) == 64
         assert "[calibration]" in data.settings and data.peak_table == "table.csv"
         assert np.all(data["instrument"]["PTR_Misc_DO3_Set"][:] == 1.0)
@@ -112,7 +121,7 @@ def test_peaks_command_and_settings_errors(folder, tmp_path, capsys):
     out = capsys.readouterr().out
     assert "8 peaks" in out and "1 table rows switched off" in out and "Toluene_93" in out
     config = load_config(folder / "settings.toml")
-    assert config.block == 5 and config.shape_ions == ("H3[18O]+", "C3H7O+", "C6H4Cl3+") and config.review and not config.report
+    assert config.block == 5 and config.shape_ions == ("H3[18O]+", "C3H7O+", "C6H4Cl3+") and config.review and not config.report and config.select_calibrants and config.use_peak_list
     for wrong, message in [
         (SETTINGS.replace("block = 5", "blok = 5"), "unknown setting"),
         (SETTINGS.replace('"H3[18O]+", "C3H7O+", "C6H4Cl3+"]', '"C7H9+"]'), "must be one or more of the"),

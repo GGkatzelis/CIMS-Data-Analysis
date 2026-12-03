@@ -17,7 +17,7 @@ from fairtof.peaklist import ion_mass
 _ALLOWED = {
     "instrument": {"name", "reagent_ion"},
     "peak_table": {"path", "mode", "extra_ions"},
-    "calibration": {"ions", "model", "search_ppm", "block"},
+    "calibration": {"ions", "model", "search_ppm", "block", "select", "min_ions", "max_offset_ppm", "use_peak_list"},
     "peak_shape": {"ions"},
     "fit": {"half_window", "isotope_threshold", "tie_listed_isotopes"},
     "output": {"directory", "review", "report"},
@@ -39,7 +39,12 @@ class Config:
     calibration_model: str
     search_ppm: float
     block: int
+    select_calibrants: bool
+    use_peak_list: bool
+    min_ions: float
+    max_offset_ppm: float
     shape_ions: tuple
+    shape_ions_given: bool
     half_window: float
     isotope_threshold: float
     tie_listed_isotopes: bool
@@ -83,14 +88,21 @@ def load_config(path):
                 ion_mass(formula)
             except ValueError as problem:
                 fail(f"'{key}' in [{section}]: {problem}")
+        if len(set(value)) < len(value):
+            fail(f"'{key}' in [{section}] names an ion twice: {sorted({ion for ion in value if value.count(ion) > 1})}")
         return tuple(value)
 
-    calibration_ions = ions("calibration", "ions", required=True)
-    if len(calibration_ions) < 3:
+    select = bool(get("calibration", "select", True))
+    use_peak_list = bool(get("calibration", "use_peak_list", select))
+    if use_peak_list and not select:
+        fail("'use_peak_list' in [calibration] needs 'select = true': peaks of the list must be tested before use")
+    calibration_ions = ions("calibration", "ions", default=[], required=not use_peak_list)
+    if len(calibration_ions) < 3 and not use_peak_list:
         fail("[calibration] needs at least three ions")
     shape_ions = ions("peak_shape", "ions", default=list(calibration_ions))
     not_calibrants = [ion for ion in shape_ions if ion not in calibration_ions]
-    if not_calibrants or not shape_ions:
+    given_empty = "ions" in data.get("peak_shape", {}) and not shape_ions  # an empty list: leave the setting out instead
+    if not_calibrants or given_empty or (not shape_ions and not use_peak_list):
         fail(f"[peak_shape] ions must be one or more of the [calibration] ions; not among them: {not_calibrants}")
     model = get("calibration", "model", "power")
     if model not in ("power", "sqrt"):
@@ -112,6 +124,9 @@ def load_config(path):
         extra_ions=ions("peak_table", "extra_ions", default=[]),
         calibration_ions=calibration_ions, calibration_model=model,
         search_ppm=float(get("calibration", "search_ppm", 300.0)), block=block, shape_ions=shape_ions,
+        select_calibrants=select, use_peak_list=use_peak_list, min_ions=float(get("calibration", "min_ions", 5000.0)),
+        max_offset_ppm=float(get("calibration", "max_offset_ppm", 5.0)),
+        shape_ions_given="ions" in data.get("peak_shape", {}),
         half_window=float(get("fit", "half_window", 4.0)), isotope_threshold=float(get("fit", "isotope_threshold", 1e-4)),
         tie_listed_isotopes=bool(get("fit", "tie_listed_isotopes", True)),
         output_directory=directory, review=bool(get("output", "review", True)),

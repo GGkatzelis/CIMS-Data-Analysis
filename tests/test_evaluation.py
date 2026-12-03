@@ -92,3 +92,10 @@ def test_checks_name_what_needs_a_look(evaluation):
     assert next(c for c in evaluation.checks if c.step == "Baseline").passed
     assert next(c for c in evaluation.checks if c.step == "Isotopes").passed
     assert "125" in next(c for c in evaluation.checks if c.step == "Peak list").result
+
+
+def test_the_baseline_under_a_peak_is_given_as_a_share_of_its_signal(fit):
+    # found by the mutation run: nothing checked this number
+    toluene = next(p for p in evaluate(fit, LISTED).peaks if p.name == "toluene")
+    fwhm_bins = CAL.bin(TOLUENE * (1 + 0.5 / 2200.0)) - CAL.bin(TOLUENE * (1 - 0.5 / 2200.0))
+    assert toluene.baseline_share == pytest.approx(3.0 * fwhm_bins * BASELINE / 9000.0, rel=0.1)   # over +-1.5 widths

@@ -275,9 +275,9 @@ def _checks(fit, ev):
     limit = LIMITS["calibration_ppm"]
     add("Mass calibration", "Do the calibration ions lie on the fitted mass axis?", p95,
         f"95 % of residuals within {p95:.1f} ppm (largest {np.nanmax(residual):.1f} ppm)", f"{limit:g} ppm", p95 <= limit)
-    failed = int(np.sum(~np.all(np.isfinite(fit.calibration_residual_ppm), axis=1)))
-    add("Mass calibration", "Was every block of spectra calibrated?", failed,
-        f"{failed} of {len(fit.block_start)} blocks without calibration", "0", failed == 0)
+    short = int(np.sum(~np.all(np.isfinite(fit.calibration_residual_ppm), axis=1)))
+    add("Mass calibration", "In how many blocks of spectra was a calibration ion missing or left out?", short,
+        f"{short} of {len(fit.block_start)} blocks", "for information", True)
 
     free = [p for p in ev.peaks if p.independent]
     errors = np.array([p.mass_error_ppm for p in free])

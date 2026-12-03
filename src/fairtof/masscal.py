@@ -20,6 +20,7 @@ from counting statistics.
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -65,6 +66,8 @@ def peak_position(spectrum, guess_bin, search_bins):
     iteration. Returns (nan, nan) if no peak can be fitted.
     """
     spectrum = np.asarray(spectrum, dtype=float)
+    if not (np.isfinite(guess_bin) and np.isfinite(search_bins) and 0 <= guess_bin <= len(spectrum) - 1):
+        return np.nan, np.nan  # the place lies outside the recorded range
     centre, search = int(round(guess_bin)), int(np.ceil(search_bins))
     low, high = max(centre - 4 * search, 0), min(centre + 4 * search + 1, len(spectrum))
     wide = spectrum[low:high]
@@ -143,11 +146,15 @@ class CalibrationResult:
     residual_ppm: np.ndarray
 
 
-def calibrate_spectrum(spectrum, masses, first_guess, model="power", search_ppm=300.0):
+def calibrate_spectrum(spectrum, masses, first_guess, model="power", search_ppm=300.0, reject_ppm=None):
     """Locate the calibrants in one spectrum and fit the calibration.
 
     ``first_guess`` is a `Calibration` that is right to within ``search_ppm``, e.g.
-    the recorder's own. Calibrants whose peak cannot be located are left out.
+    the recorder's own. Calibrants whose peak cannot be located are left out. With
+    ``reject_ppm``, the calibrant with the largest residual is also left out and
+    the fit repeated, as long as that residual exceeds ``reject_ppm`` and one more
+    calibrant remains than the model has parameters. This guards against an ion
+    that is missing in this spectrum, where noise or a neighbour is located instead.
     """
     masses = np.asarray(masses, dtype=float)
     guess = first_guess.bin(masses)
@@ -155,10 +162,14 @@ def calibrate_spectrum(spectrum, masses, first_guess, model="power", search_ppm=
     located = np.array([peak_position(spectrum, g, s) for g, s in zip(guess, search)])
     bins, fwhm = located[:, 0], located[:, 1]
     found = np.isfinite(bins)
-    calibration = fit_calibration(bins[found], masses[found], model)
-    residual = np.full(len(masses), np.nan)
-    residual[found] = residuals_ppm(calibration, bins[found], masses[found])
-    return CalibrationResult(calibration, bins, fwhm, residual)
+    while True:
+        calibration = fit_calibration(bins[found], masses[found], model)
+        residual = np.full(len(masses), np.nan)
+        residual[found] = residuals_ppm(calibration, bins[found], masses[found])
+        worst = int(np.nanargmax(np.abs(residual)))
+        if reject_ppm is None or abs(residual[worst]) <= reject_ppm or found.sum() <= _N_PARAMETERS[model] + 1:
+            return CalibrationResult(calibration, bins, fwhm, residual)
+        found[worst] = False
 
 
 def calibrate_file(raw, masses, block=10, model="power", search_ppm=300.0):
@@ -176,3 +187,164 @@ def calibrate_file(raw, masses, block=10, model="power", search_ppm=300.0):
         results.append(calibrate_spectrum(mean, masses, first_guess, model, search_ppm))
         times.append(raw.time[start] + (raw.time[stop - 1] - raw.time[start]) / 2)
     return np.array(times), results
+
+
+@dataclass(frozen=True)
+class CalibrantSelection:
+    """Outcome of `select_calibrants`: which candidate ions qualify as mass calibrants in a file.
+
+    masses : m/z of the candidates, as given.
+    used : True for the candidates that qualify.
+    sound : True for the candidates that are present, strong and of normal width (whether or
+        not they lie on the mass axis); these can serve to measure the peak shape.
+    remark : for each candidate "" if used, otherwise why not.
+    found : share of the tested blocks in which a peak was located.
+    ions : median number of ions in the peak per block.
+    resolution : median m / FWHM of the peak.
+    offset_ppm, offset_scatter_ppm : median distance of the peak from the mass axis
+        defined by the ions that are used, and its block-to-block scatter.
+    """
+
+    masses: np.ndarray
+    used: np.ndarray
+    sound: np.ndarray
+    remark: tuple
+    found: np.ndarray
+    ions: np.ndarray
+    resolution: np.ndarray
+    offset_ppm: np.ndarray
+    offset_scatter_ppm: np.ndarray
+
+
+def _robust_calibration(bins, masses, model):
+    """Fit the calibration so that a minority of misplaced peaks does not pull it."""
+    start = fit_calibration(bins, masses, model)
+    if len(bins) <= _N_PARAMETERS[model] + 1:
+        return start
+    parameters = [start.p1, start.p2] + ([start.p3] if model == "power" else [])
+    exponent = () if model == "power" else (0.5,)
+    per_ppm = 0.5e-6 * np.abs(bins - start.p2)  # bins per ppm of mass at each peak
+    for scale in (50.0, 15.0, 5.0):  # tighten step by step, so the fit cannot lock on to the wrong peaks
+        fit = least_squares(lambda p: (mass_to_bin(masses, *p, *exponent) - bins) / per_ppm, parameters, loss="cauchy",
+                            f_scale=scale, x_scale=[abs(start.p1), abs(start.p2) + 1.0] + ([0.5] if model == "power" else []))
+        parameters = list(fit.x)
+    return Calibration(*parameters, *exponent)
+
+
+def _settle(members, judge):
+    """Repeat ``judge`` until the set of members it returns is the set it was given.
+
+    ``judge`` takes a boolean array (who is a member) and returns (numbers, who
+    passes when judged against these members). Returns the numbers of the last
+    round and the settled set. A member may come back after it was left out; if
+    the sets start to go round in a circle, a member that is left out stays out
+    from then on, so the set can only shrink and the search ends.
+    """
+    seen = [members]
+    while True:
+        numbers, again = judge(members)
+        if np.array_equal(again, members):
+            return numbers, members
+        if any(np.array_equal(again, earlier) for earlier in seen):
+            again = members & again
+            if np.array_equal(again, members):
+                return numbers, members
+        seen.append(again)
+        members = again
+
+
+def select_calibrants(raw, masses, block=10, model="power", search_ppm=300.0, n_blocks=12, min_found=0.9,
+                      min_ions=5000.0, width_range=(0.85, 1.2), max_offset_ppm=5.0, max_scatter_ppm=5.0):
+    """Test candidate calibration ions on a raw file and say which qualify.
+
+    ``n_blocks`` blocks of ``block`` spectra, spread over the file, are averaged and
+    every candidate is looked for in each. A candidate qualifies if
+
+    * a peak is found in at least ``min_found`` of the blocks,
+    * it holds at least ``min_ions`` ions per block (fewer give a noisy position),
+    * its resolution is within ``width_range`` times the typical resolution of the
+      clean candidates (the 75th percentile of those that passed so far; wider: a
+      second peak underneath; narrower: no real peak),
+    * it lies within ``max_offset_ppm`` of the mass axis that the qualifying ions
+      define together, and this distance scatters by less than ``max_scatter_ppm``
+      from block to block.
+
+    The last test starts from a fit that tolerates misplaced peaks and is repeated
+    until the set no longer changes. It cannot judge the lightest and the heaviest
+    ion well: a mass axis always passes close to its end points. Raises ValueError
+    if too few candidates qualify for the calibration model.
+    """
+    masses = np.asarray(masses, dtype=float)
+    n, needed = len(masses), _N_PARAMETERS[model] + 1
+    first_guess = Calibration(*raw.instrument_calibration())
+    starts = np.unique(np.linspace(0, max(raw.n_spectra - block, 0), n_blocks).astype(int))
+    bins, widths, ions = (np.full((len(starts), n), np.nan) for _ in range(3))
+    guess = first_guess.bin(masses)
+    search = first_guess.bin(masses * (1.0 + search_ppm * 1e-6)) - guess
+    for row, start in enumerate(starts):
+        spectra = raw.spectra(start, min(start + block, raw.n_spectra))
+        mean = spectra.mean(axis=0, dtype=float)
+        for k in range(n):
+            position, fwhm = peak_position(mean, guess[k], search[k])
+            if np.isfinite(position) and position - fwhm >= 0 and position + fwhm < len(mean):
+                low, high = int(position - fwhm), int(position + fwhm) + 1
+                floor = np.percentile(mean[max(low - 4 * (high - low), 0) : high + 4 * (high - low)], 5)
+                bins[row, k], widths[row, k] = position, fwhm
+                ions[row, k] = (mean[low:high] - floor).sum() * len(spectra) / raw.units_per_ion
+    found = np.isfinite(bins).mean(axis=0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # a candidate found in no block: all nan, as intended
+        typical_ions = np.nanmedian(ions, axis=0)
+        # m / FWHM from bins: for a time-of-flight axis mass goes with the square of the flight time.
+        resolution = np.nanmedian((bins - first_guess.p2) / (2.0 * widths), axis=0)
+    remark = [""] * n
+    for k in range(n):
+        if found[k] < min_found:
+            remark[k] = f"no peak found in {100 * (1 - found[k]):.0f} % of the blocks"
+        elif typical_ions[k] < min_ions:
+            remark[k] = f"too weak: {typical_ions[k]:.0f} ions per block"
+    passed = np.array([not text for text in remark])
+    if passed.any():
+        # A second peak underneath only ever widens a peak, so the clean peaks are the narrow ones:
+        # the reference is taken from the upper part of the resolutions, not from their middle.
+        reference = np.percentile(resolution[passed], 75)
+        for k in np.flatnonzero(passed):
+            ratio = resolution[k] / reference
+            if not width_range[0] <= ratio <= width_range[1]:
+                remark[k] = (f"peak too {'wide' if ratio < 1 else 'narrow'}: resolution {resolution[k]:.0f}, "
+                             f"others {reference:.0f}")
+        passed = np.array([not text for text in remark])
+    if passed.sum() < needed:
+        raise ValueError(f"only {int(passed.sum())} calibration ions are present, strong and of normal width; "
+                         f"model {model!r} needs {needed}")
+
+    def offsets(members, robust):
+        """Distance in ppm of every candidate from the mass axis through ``members``, per block."""
+        out = np.full(bins.shape, np.nan)
+        for row in range(len(starts)):
+            here = members & np.isfinite(bins[row])
+            if here.sum() >= needed:
+                fit = (_robust_calibration if robust else fit_calibration)(bins[row, here], masses[here], model)
+                out[row] = residuals_ppm(fit, bins[row], masses)
+        return out
+
+    def judge(distance):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            middle = np.nanmedian(distance, axis=0)
+            scatter = 1.4826 * np.nanmedian(np.abs(distance - middle), axis=0)
+        return middle, scatter, passed & (np.abs(middle) <= max_offset_ppm) & (scatter <= max_scatter_ppm)
+
+    def judge_from(members):
+        if members.sum() < needed:
+            raise ValueError(f"only {int(members.sum())} calibration ions agree on one mass axis; model {model!r} needs {needed}")
+        return judge(offsets(members, robust=False))
+
+    _, _, start = judge(offsets(passed, robust=True))
+    (middle, scatter), used = _settle(start, lambda members: (lambda m, s, again: ((m, s), again))(*judge_from(members)))
+    for k in np.flatnonzero(passed & ~used):
+        if abs(middle[k]) > max_offset_ppm:
+            remark[k] = f"{middle[k]:+.0f} ppm from the mass axis of the other ions"
+        else:
+            remark[k] = f"position unsteady: scatter {scatter[k]:.0f} ppm"
+    return CalibrantSelection(masses, used, passed, tuple(remark), found, typical_ions, resolution, middle, scatter)

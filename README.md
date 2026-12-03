@@ -27,7 +27,8 @@ raw file these files are written:
 The counts per second are the ions counted in each peak. No correction for duty cycle,
 detector dead time or transmission is applied.
 
-What the processing does, in order: mass calibration and baseline per block of spectra, peak
+What the processing does, in order: choice of the calibration ions for the file from the
+candidates in the settings, mass calibration and baseline per block of spectra, peak
 shape and resolution from chosen ions, then a least-squares fit of all listed peaks (isotope
 peaks tied to their main peaks) for every spectrum.
 
@@ -36,7 +37,7 @@ peaks tied to their main peaks) for every spectrum.
 | Path | Content |
 |---|---|
 | `src/fairtof/io/` | Readers that turn vendor files into one common data model |
-| `src/fairtof/masscal.py` | Mass calibration |
+| `src/fairtof/masscal.py` | Mass calibration and choice of the calibration ions |
 | `src/fairtof/baseline.py` | Baseline per spectrum |
 | `src/fairtof/peakshape.py` | Peak shape and resolution as a function of mass |
 | `src/fairtof/fit.py` | Multi-peak fit against a peak list |
@@ -48,12 +49,31 @@ peaks tied to their main peaks) for every spectrum.
 | `src/fairtof/config.py`, `process.py`, `cli.py` | Settings file, one file start to finish, command line |
 | `examples/` | Example settings file |
 | `src/fairtof/synthetic.py` | Synthetic spectra with known answers, for testing accuracy |
-| `tests/` | Unit tests |
+| `tests/` | Tests (see Development) |
+| `.github/workflows/tests.yml` | Runs the tests on GitHub on every push and pull request to main |
 | `scripts/` | One-off trial and comparison scripts (OpenTof, IDL) |
 
 ## Development
 
 ```
 python -m pip install -e .[dev]
-python -m pytest
+python -m pytest                 # all tests, about two minutes
+python -m pytest --cov           # the same, with the lines no test ran, per file
 ```
+
+All tests run on synthetic spectra with a known answer (`src/fairtof/synthetic.py`); no measurement
+is needed. GitHub runs them on every push and pull request to main, on the oldest and the newest
+supported Python. The kinds of test, each guarding against a different kind of mistake:
+
+| Tests | What they catch |
+|---|---|
+| `tests/test_masscal_synthetic.py`, `tests/test_fit.py`, ... (one file per step) | A step that gives a wrong number: each compares the result with the known answer of a synthetic case |
+| `tests/test_edge_cases.py` | Crashes and silent nonsense on unusual input: wrong settings, ions outside the recorded range, very short files, too few calibration ions |
+| `tests/test_properties.py` | Rules that must hold for any input, tried on hundreds of generated cases (Hypothesis) |
+| `tests/test_regression_pins.py` | Any change of a result at all: every number of a complete synthetic run is compared with `tests/reference/synthetic_run_pins.json` |
+| `tests/test_mutation_survivors.py` | Mistakes in lines that no other test checked, as shown by the mutation run |
+| `tests/test_docs_inventory.py` | Documents that no longer match the code |
+| `tests/mutation/run_mutations.py` | Gaps in the tests themselves: it makes small changes to the code and lists those that no test noticed. Run by hand, not part of the test run |
+
+If a change is meant to alter results, write the new reference numbers with
+`FAIRTOF_UPDATE_PINS=1 python -m pytest tests/test_regression_pins.py` and commit them with the change.

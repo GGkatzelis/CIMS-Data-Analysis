@@ -217,7 +217,8 @@ class PeakList:
         of their formula (see `read_peak_table`), belong to no family.
         """
         families = {}
-        for index, peak in enumerate(self.peaks):  # in order of mass
+        for index in np.argsort(self.masses, kind="stable"):  # in order of mass, also if the list is not
+            index, peak = int(index), self.peaks[index]
             try:
                 if abs(ion_mass(peak.formula) / peak.mass - 1.0) * 1e6 > same_ppm:
                     continue

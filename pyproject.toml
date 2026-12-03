@@ -16,10 +16,24 @@ fairtof = "fairtof.cli:main"
 
 [project.optional-dependencies]
 report = ["matplotlib>=3.8"]
-dev = ["pytest>=8", "matplotlib>=3.8"]
+# tests: python -m pytest; with coverage: python -m pytest --cov (lines no test ran, per file)
+dev = ["pytest>=8", "pytest-cov>=5", "hypothesis>=6.100", "matplotlib>=3.8"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# "slow" tests take minutes each. The automatic run on GitHub leaves them out
+# (-m "not slow"); a plain "pytest" on a laptop runs everything.
+markers = ["slow: takes minutes; left out of the automatic run on GitHub"]
+
+[tool.coverage.run]
+source = ["fairtof"]
+branch = true
+
+[tool.coverage.report]
+skip_empty = true
+sort = "Cover"
+precision = 1
+exclude_also = ["if __name__ == .__main__.:", "except ImportError", "pragma: no cover"]

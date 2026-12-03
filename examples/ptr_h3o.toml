@@ -3,7 +3,7 @@
 
 [instrument]
 name = "PTR-ToF-MS"          # free text, copied into the result files
-reagent_ion = "H3O+"
+reagent_ion = "H3O+"          # copied into the result files as well; it does not change the processing
 
 [peak_table]
 # Peak evaluation table (";"-separated: Evaluate;Compound;Formula;m_peak;...).
@@ -16,18 +16,34 @@ mode = 1                      # rows whose "Evaluate" column has this value are 
 # are always fitted freely, also if they are an isotope peak of another listed ion.
 # Do not list ions that the instrument blanks out (often H3O+ and H5O2+): there is no
 # peak to fit, and their isotope peaks would be tied to a wrong signal.
-extra_ions = ["H3[18O]+", "H5[18O]O+", "NH4+", "N2+", "N2H+", "NO+", "O2+"]
+extra_ions = ["N2+", "N2H+", "O2+"]
 
 [calibration]
-# Ions that are always present, strong, isolated and not saturated.
-ions = ["H3[18O]+", "H5[18O]O+", "C3H7O+", "C2H5O2+", "C6H4Cl3+", "C6H4Cl2[37Cl]+", "C6H4Cl[37Cl]2+"]
+# Candidate calibration ions. Each file is tested: an ion is used if it is present,
+# strong enough, of normal width (no second peak underneath) and on the mass axis
+# that the others define. Ions that do not qualify in a file are left out and named
+# in the result file and the report. With use_peak_list, every peak of the peak list
+# with a formula is offered as well, so the list here may be short or left out; name
+# here what must be considered in any case, such as an internal standard.
+ions = ["NH4+", "H3[18O]+", "NO+", "H5[18O]O+", "C2H5O+", "C3H7O+", "C2H5O2+", "C7H9+", "C7H7O+",
+        "C6H4Cl3+", "C6H4Cl2[37Cl]+", "C6H4Cl[37Cl]2+"]
+# Ions that reach higher masses, where they occur: the siloxanes D4 and D5 (from tubing and
+# seals), protonated or less a methyl group. To offer them, add to the list above:
+#   "C7H21O4Si4+", "C8H25O4Si4+", "C9H27O5Si5+", "C10H31O5Si5+"     (m/z 281, 297, 355, 371)
+# An ion named here is also fitted as a peak. If it is absent in a file it is left out of the
+# calibration, at no cost; so is one beyond the recorded mass range.
+select = true                 # false: use all ions listed, without testing
+use_peak_list = true          # also offer the peaks of the peak list (needs select = true)
+min_ions = 5000               # ions per block a calibration ion must have
+max_offset_ppm = 5            # how far a calibration ion may lie from the mass axis of the others
 model = "power"               # bin = p1 * (m/z)^p3 + p2; "sqrt" fixes p3 at 0.5
 search_ppm = 300              # how far the recorder's own calibration may be off
 block = 10                    # spectra averaged for calibration and baseline
 
 [peak_shape]
-# Calibration ions that also define peak shape and width. Leave out any whose peak
-# has a close neighbour.
+# Ions that define peak shape and width; they must be among the calibration ions
+# above. Those that are present, strong and of normal width in a file are used.
+# Without this line the calibration ions used in the file are taken.
 ions = ["H3[18O]+", "H5[18O]O+", "C2H5O2+", "C6H4Cl3+", "C6H4Cl2[37Cl]+", "C6H4Cl[37Cl]2+"]
 
 [fit]

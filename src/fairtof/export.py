@@ -49,14 +49,18 @@ def _safe_name(name, taken):
     return candidate
 
 
-def write_result(path, raw, fit, peak_list, config, checks=None):
+def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ions=None, selection=None, candidates=None):
     """Write the NetCDF result file for one raw file and return its path.
 
     ``raw`` is the open raw file, ``fit`` the result of `fit.fit_file`, ``peak_list``
     the fitted `peaklist.PeakList`, ``config`` the `config.Config` of the run and
-    ``checks`` the optional list from `diagnostics.peak_checks`.
+    ``checks`` the optional list from `diagnostics.peak_checks`. ``calibration_ions``
+    are the names of the calibration ions that were used (default: all of the
+    settings), ``selection`` the `masscal.CalibrantSelection` they came from, if any,
+    and ``candidates`` the names of the ions that were offered to it.
     """
     path = Path(path)
+    calibration_ions = tuple(config.calibration_ions if calibration_ions is None else calibration_ions)
     path.parent.mkdir(parents=True, exist_ok=True)
     model = fit.peak_shape.model
     blocks = np.arange(0, len(fit.time), config.block)
@@ -76,8 +80,9 @@ def write_result(path, raw, fit, peak_list, config, checks=None):
         data.peak_table = config.peak_table.name
         data.peak_table_sha256 = file_sha256(config.peak_table)
         data.peak_list_notes = "\n".join(peak_list.notes)
-        data.calibration_ions = ", ".join(config.calibration_ions)
-        data.peak_shape_ions = ", ".join(config.shape_ions)
+        data.calibration_ions = ", ".join(calibration_ions)
+        data.peak_shape_ions = ", ".join(peak.name for peak in peak_list.peaks
+                                         if np.any(np.isclose(model.masses, peak.mass, rtol=1e-7)))
 
         data.createDimension("time", len(fit.time))
         data.createDimension("peak", len(peak_list))
@@ -118,7 +123,23 @@ def write_result(path, raw, fit, peak_list, config, checks=None):
                  f"start of each block of {config.block} spectra used for calibration and baseline")
         variable("calibration_residual", ("block", "calibration_ion"), fit.calibration_residual_ppm, "ppm",
                  "mass error of each calibration ion after calibrating the block")
-        _text_variable(data, "calibration_ion_formula", "calibration_ion", config.calibration_ions, "calibration ion")
+        _text_variable(data, "calibration_ion_formula", "calibration_ion", calibration_ions, "calibration ion used in this file")
+        if selection is not None:
+            candidates = list(config.calibration_ions if candidates is None else candidates)
+            data.createDimension("calibration_candidate", len(candidates))
+            _text_variable(data, "calibration_candidate_name", "calibration_candidate", candidates,
+                           "peak offered as calibration ion: named in the settings or taken from the peak list")
+            variable("calibration_candidate_mass", ("calibration_candidate",), selection.masses, "Th", "m/z of the candidate")
+            variable("calibration_candidate_used", ("calibration_candidate",), selection.used.astype("i1"), "1",
+                     "1 if the ion qualified as calibration ion in this file, else 0")
+            _text_variable(data, "calibration_candidate_remark", "calibration_candidate", selection.remark,
+                           "why the ion did not qualify; empty if used")
+            variable("calibration_candidate_offset", ("calibration_candidate",), selection.offset_ppm, "ppm",
+                     "median distance of the ion from the mass axis of the ions used")
+            variable("calibration_candidate_ions", ("calibration_candidate",), selection.ions, "1",
+                     "median number of ions in the peak per block")
+            variable("calibration_candidate_resolution", ("calibration_candidate",), selection.resolution, "1",
+                     "m/z divided by peak width (FWHM) of the ion")
         variable("shape_ion_mass", ("shape_ion",), model.masses, "Th", "m/z of the ions that define the peak shape")
         variable("shape_ion_resolution", ("shape_ion",), model.resolutions, "1", "m/z divided by peak width (FWHM)")
         variable("shape_axis", ("shape_point",), model.grid, "1", "distance from the peak centre in peak widths (FWHM)")

@@ -13,6 +13,7 @@ from fairtof.evaluation import evaluate
 from fairtof.export import write_evaluation, write_peak_checks, write_result, write_unexplained
 from fairtof.fit import fit_file
 from fairtof.io import TofDaqFile
+from fairtof.masscal import select_calibrants
 from fairtof.peaklist import ion_mass, read_peak_table
 
 
@@ -29,6 +30,8 @@ class Processed:
     n_doubtful: int
     n_unexplained: int
     checks: tuple = ()
+    n_calibration_ions: int = 0
+    n_calibration_candidates: int = 0
 
 
 def load_peak_list(config):
@@ -45,6 +48,27 @@ def tied_peaks(config, peak_list):
     if not config.tie_listed_isotopes:
         return None
     return peak_list.tied_isotopes([ion_mass(ion) for ion in config.extra_ions + config.calibration_ions])
+
+
+def calibration_candidates(config, peak_list, tied=None):
+    """Return the indices in ``peak_list`` of the ions offered as calibration ions.
+
+    First the ions named in the settings, in that order. With ``use_peak_list``
+    every other peak follows whose mass is that of its formula and which is fitted
+    on its own (not tied to a main peak); `masscal.select_calibrants` then decides
+    which of them are fit for the purpose in a given file.
+    """
+    masses = peak_list.masses
+    chosen = [int(np.argmin(np.abs(masses - ion_mass(ion)))) for ion in config.calibration_ions]
+    if config.use_peak_list:
+        for index, peak in enumerate(peak_list.peaks):
+            try:
+                trusted = abs(ion_mass(peak.formula) / peak.mass - 1.0) < 1e-6
+            except ValueError:
+                trusted = False
+            if trusted and index not in chosen and (tied is None or tied[index] is None):
+                chosen.append(index)
+    return chosen
 
 
 def result_path(raw_path, config, output_directory=None):
@@ -64,15 +88,33 @@ def process_file(raw_path, config, output_directory=None, report=None):
     peak_list = load_peak_list(config)
     target = result_path(raw_path, config, output_directory)
     tied = tied_peaks(config, peak_list)
+    candidates = calibration_candidates(config, peak_list, tied)
+    names, masses = [peak_list.names[k] for k in candidates], peak_list.masses[candidates]
+    listed = len(config.calibration_ions)  # the first candidates are those named in the settings
+    shape_masses = np.array([ion_mass(ion) for ion in config.shape_ions])
     with TofDaqFile(raw_path) as raw:
+        calibration_ions, selection, reject_ppm = tuple(names), None, None
+        if config.select_calibrants:
+            selection = select_calibrants(raw, masses, config.block, config.calibration_model, config.search_ppm,
+                                          min_ions=config.min_ions, max_offset_ppm=config.max_offset_ppm)
+            reject_ppm = 3.0 * config.max_offset_ppm  # for single blocks in which a chosen ion is missing
+            calibration_ions = tuple(name for name, used in zip(names, selection.used) if used)
+            if config.shape_ions_given:
+                # The peak shape needs a clean peak, not one that sits exactly on the mass axis.
+                shape_masses = np.array([m for m in shape_masses if np.any(selection.sound & np.isclose(masses, m, rtol=1e-7))])
+            else:  # the ions used; those named in the settings if any of them is, because they were chosen as clean
+                named = masses[:listed][selection.used[:listed]]
+                shape_masses = named if len(named) else masses[selection.used]
+            if len(shape_masses) == 0:
+                raise ValueError("none of the peak-shape ions is present, strong and of normal width in this file")
+        calibration_masses = masses if selection is None else masses[selection.used]
         fit = fit_file(
-            raw, peak_list.masses, [ion_mass(ion) for ion in config.calibration_ions],
-            shape_masses=[ion_mass(ion) for ion in config.shape_ions],
+            raw, peak_list.masses, calibration_masses, shape_masses=shape_masses,
             isotope_peaks=peak_list.isotope_peaks(config.isotope_threshold, tied=tied), tied=tied,
             block=config.block, model=config.calibration_model, search_ppm=config.search_ppm,
-            half_window=config.half_window)
+            half_window=config.half_window, reject_ppm=reject_ppm)
         checks = peak_checks(fit, peak_list.names)
-        write_result(target, raw, fit, peak_list, config, checks)
+        write_result(target, raw, fit, peak_list, config, checks, calibration_ions, selection, names)
         review_files, n_unexplained, unexplained = (), 0, None
         stem = target.with_suffix("")
         evaluation = evaluate(fit, peak_list, isotope_threshold=config.isotope_threshold)
@@ -86,9 +128,9 @@ def process_file(raw_path, config, output_directory=None, report=None):
             from fairtof.report import write_report  # needs matplotlib, which is optional
 
             review_files += (write_report(f"{stem}.report.html", Path(raw_path).name, fit, peak_list, evaluation,
-                                          config.calibration_ions, unexplained, checks),)
+                                          calibration_ions, unexplained, checks, names, selection),)
         residual = fit.calibration_residual_ppm
         worst = float(np.nanmax(np.abs(residual))) if np.any(np.isfinite(residual)) else float("nan")
         return Processed(target, review_files, raw.n_spectra, len(peak_list), time.perf_counter() - started, worst,
                          sum(1 for check in checks if check.remarks), n_unexplained,
-                         tuple(evaluation.checks))
+                         tuple(evaluation.checks), len(calibration_ions), len(names))

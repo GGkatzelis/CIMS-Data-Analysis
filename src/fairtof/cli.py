@@ -40,7 +40,8 @@ def _process(arguments):
             print(f"{raw_path.name}: FAILED: {type(problem).__name__}: {problem}", file=sys.stderr)
             continue
         print(f"{raw_path.name}: {done.n_spectra} spectra, {done.n_peaks} peaks, {done.seconds:.0f} s; "
-              f"calibration within {done.worst_calibration_ppm:.1f} ppm; {done.n_doubtful} doubtful peaks, "
+              f"{done.n_calibration_ions} of {done.n_calibration_candidates} calibration ions used, largest residual "
+              f"{done.worst_calibration_ppm:.1f} ppm; {done.n_doubtful} doubtful peaks, "
               f"{done.n_unexplained} places with unexplained signal -> {done.result}")
         for check in done.checks:
             if check.passed is False:

@@ -247,20 +247,22 @@ class FileFit:
 
 
 def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=None, block=10, model="power",
-             search_ppm=300.0, half_window=4.0, peak_shape=None, tied=None):
+             search_ppm=300.0, half_window=4.0, peak_shape=None, tied=None, reject_ppm=None):
     """Turn a raw file into ions per second for every peak at ``masses``.
 
     The file is processed in blocks of ``block`` spectra. For each block the mean
     spectrum gives the mass calibration (from ``calibrant_masses``) and the
     baseline; every spectrum of the block is then fitted on its own. The peak shape
     and resolution are measured first, over the whole file, from those calibrants
-    that are listed in ``shape_masses`` (default: all of them), unless a
+    or other ions that are listed in ``shape_masses`` (default: all calibrants), unless a
     `peakshape.PeakShapeResult` is passed as ``peak_shape``. ``isotope_peaks`` lists
     the isotope peaks of each peak (see `PeakFitter`); pass
     ``peak_list.isotope_peaks()`` to have them accounted for. ``tied`` (from
     ``peak_list.tied_isotopes()``) names listed peaks that are isotope peaks of
     another listed peak: they are not fitted on their own but follow their main
     peak; ``isotope_peaks`` must then come from ``peak_list.isotope_peaks(tied=tied)``.
+    ``reject_ppm`` leaves a calibrant out of a block in which it lies that far off
+    the others (see `masscal.calibrate_spectrum`).
     """
     all_masses = np.asarray(masses, dtype=float)
     tied = list(tied) if tied is not None else [None] * len(all_masses)
@@ -272,7 +274,8 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
         isotope_peaks = [satellites for satellites, is_free in zip(isotope_peaks, free) if is_free]
     calibrant_masses = np.asarray(calibrant_masses, dtype=float)
     if peak_shape is None:
-        peak_shape = measure_peak_shape(raw, calibrant_masses, shape_masses, block, model, search_ppm)
+        located = calibrant_masses if shape_masses is None else np.union1d(calibrant_masses, shape_masses)
+        peak_shape = measure_peak_shape(raw, located, shape_masses, block, model, search_ppm)
     first_guess = Calibration(*raw.instrument_calibration())
     cps = np.full((raw.n_spectra, len(masses)), np.nan)
     sigma = np.full_like(cps, np.nan)
@@ -284,7 +287,7 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
         stop = min(start + block, raw.n_spectra)
         spectra = raw.spectra(start, stop).astype(float)
         mean = spectra.mean(axis=0)
-        calibrated = calibrate_spectrum(mean, calibrant_masses, first_guess, model, search_ppm)
+        calibrated = calibrate_spectrum(mean, calibrant_masses, first_guess, model, search_ppm, reject_ppm)
         nodes_here = measure_baseline(mean, calibrated.calibration)
         baseline = nodes_here.spectrum(raw.n_samples)
         fitter = PeakFitter(masses, calibrated.calibration, peak_shape.model, raw.n_samples, half_window, isotope_peaks)

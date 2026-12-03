@@ -56,3 +56,15 @@ def test_calibrate_skips_absent_calibrant():
     result = calibrate_spectrum(spectrum(), masses, TRUE)
     assert np.isnan(result.bins[-1]) and np.isnan(result.residual_ppm[-1])
     assert np.abs(result.residual_ppm[:-1]).max() < 0.5
+
+
+def test_calibrate_leaves_out_a_misplaced_calibrant_on_request():
+    # Instead of the calibrant at m/z 100 there is only a peak 60 ppm higher.
+    masses = np.append(MASSES, 100.0)
+    data = spectrum(seed=3, extra=[(100.0 * (1 + 60e-6), 2e5)])
+    plain = calibrate_spectrum(data, masses, TRUE, model="sqrt")
+    guarded = calibrate_spectrum(data, masses, TRUE, model="sqrt", reject_ppm=15.0)
+    assert np.nanmax(np.abs(plain.residual_ppm)) > 20
+    assert np.isnan(guarded.residual_ppm[-1]) and np.isfinite(guarded.residual_ppm[:-1]).all()
+    assert np.nanmax(np.abs(guarded.residual_ppm)) < 3
+    assert abs(guarded.calibration.mass(TRUE.bin(150.0)) / 150.0 - 1) * 1e6 < 2
