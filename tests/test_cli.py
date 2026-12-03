@@ -97,6 +97,41 @@ def test_process_writes_result_and_review(folder, capsys):
     assert "not detected" in (folder / "2023.01.01-00h00m00s.fairtof.peak_checks.csv").read_text(encoding="utf-8")
 
 
+def test_the_result_file_holds_what_is_needed_to_look_at_the_fit_again(folder):
+    """Mass axis, baseline, file averages, quality numbers and left-over signal: nothing needs the raw file again."""
+    with netCDF4.Dataset(folder / "2023.01.01-00h00m00s.fairtof.nc") as data:
+        # the mass axis of each block gives the calibration ions their mass, where they were located
+        p1, p2, p3 = (np.asarray(data[f"calibration_p{k}"][:]) for k in (1, 2, 3))
+        assert data.calibration_model == "sqrt" and np.all(p3 == 0.5) and p1 == pytest.approx(CAL.p1, rel=1e-5)
+        located, masses = np.asarray(data["calibration_ion_bin"][:]), np.asarray(data["calibration_ion_mass"][:])
+        again = ((located - p2[:, None]) / p1[:, None]) ** (1 / p3[:, None])
+        assert (again / masses - 1) * 1e6 == pytest.approx(np.asarray(data["calibration_residual"][:]), abs=1e-6)
+        assert np.abs(np.asarray(data["calibration_leave_one_out"][:])).max() < 10.0
+        # the baseline put in: 0.05 ions per bin and spectrum
+        assert np.median(np.asarray(data["baseline"][:])) == pytest.approx(0.05, rel=0.1) and data["baseline"].shape[0] == 2
+        assert data["baseline_mass"].shape[0] == data["baseline"].shape[1] > 100
+        # file averages on one bin axis: the acetaldehyde peak holds its 3000 ions, and the fit matches the signal
+        axis = ((np.arange(N) - data.average_p2) / data.average_p1) ** (1 / data.average_p3)
+        near = np.abs(axis - ion_mass("C2H5O+")) < 0.1
+        signal, baseline, fitted = (np.asarray(data[f"average_{name}"][:]) for name in ("spectrum", "baseline", "fit"))
+        assert (signal - baseline)[near].sum() == pytest.approx(3000.0, rel=0.03)
+        assert fitted[near].sum() == pytest.approx(3000.0, rel=0.03)
+        assert (signal - baseline)[near].sum() * data.counts_to_cps == pytest.approx(3000.0 / 30.0, rel=0.03)
+        # quality numbers per peak, the checks, the unit masses and the signal left over
+        names = list(data["peak_name"][:])
+        assert data["peak_share_not_reproduced"][names.index("Acetaldehyde_45")] < 0.05
+        assert np.asarray(data["peak_resolution_assumed"][:]) == pytest.approx(2200.0, rel=0.05)
+        assert len(data["check_question"][:]) == len(data["check_passed"][:]) >= 10
+        assert "Mass calibration" in list(data["check_step"][:]) and "ppm" in data["check_result"][0]
+        at = list(np.asarray(data["unit_mass"][:])).index(73)
+        assert data["unit_mass_listed"][at] == 0 and data["unit_mass_signal"][at] == pytest.approx(1500.0 / 30.0, rel=0.1)
+        assert np.asarray(data["unexplained_mass"][:]) == pytest.approx([ion_mass("C4H9O+")], abs=0.003)
+        assert data["unexplained_cps"][0] == pytest.approx(1500.0 / 30.0, rel=0.1)
+        assert "Butanone_73" in data["unexplained_suggestions"][0] and "C4H9O+" in data["unexplained_suggestions"][0]
+        for name, variable in data.variables.items():                  # every variable says what it is, and in which unit
+            assert variable.long_name and (variable.dtype is str or hasattr(variable, "units")), name
+
+
 def test_report_and_evaluation_files(folder, tmp_path):
     pytest.importorskip("matplotlib")
     assert main(["process", str(folder / "settings.toml"), str(folder / "*.h5"), "-o", str(tmp_path), "--report"]) == 0

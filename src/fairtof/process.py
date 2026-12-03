@@ -114,12 +114,12 @@ def process_file(raw_path, config, output_directory=None, report=None):
             block=config.block, model=config.calibration_model, search_ppm=config.search_ppm,
             half_window=config.half_window, reject_ppm=reject_ppm)
         checks = peak_checks(fit, peak_list.names)
-        write_result(target, raw, fit, peak_list, config, checks, calibration_ions, selection, names)
-        review_files, n_unexplained, unexplained = (), 0, None
-        stem = target.with_suffix("")
         evaluation = evaluate(fit, peak_list, isotope_threshold=config.isotope_threshold)
+        unexplained = unexplained_signal(fit, peak_list) if config.review else None
+        write_result(target, raw, fit, peak_list, config, checks, calibration_ions, selection, names, evaluation, unexplained)
+        review_files, n_unexplained = (), 0
+        stem = target.with_suffix("")
         if config.review:
-            unexplained = unexplained_signal(fit, peak_list)
             n_unexplained = len(unexplained)
             review_files = (write_unexplained(f"{stem}.unexplained.csv", unexplained),
                             write_peak_checks(f"{stem}.peak_checks.csv", checks),

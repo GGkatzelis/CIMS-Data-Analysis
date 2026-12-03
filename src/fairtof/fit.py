@@ -222,6 +222,11 @@ class FileFit:
         and the ratio to it (-1 and nan for peaks fitted freely). Its cps are the main
         peak's times the ratio; separation and inflation are those of the main peak.
     counts_to_cps, units_per_ion : copied from the raw file.
+    calibration_parameters : p1, p2, p3 of the mass axis of each block, array (n_blocks, 3);
+        bin = p1 * (m/z)**p3 + p2.
+    calibrant_bins : where each calibration ion was located in each block, array
+        (n_blocks, n_calibrants); nan where it was not found.
+    calibration_model : "sqrt" or "power".
     """
 
     time: np.ndarray
@@ -244,6 +249,9 @@ class FileFit:
     baseline_nodes: np.ndarray
     tied_to: np.ndarray
     tied_ratio: np.ndarray
+    calibration_parameters: np.ndarray = None
+    calibrant_bins: np.ndarray = None
+    calibration_model: str = ""
 
 
 def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=None, block=10, model="power",
@@ -279,7 +287,7 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
     first_guess = Calibration(*raw.instrument_calibration())
     cps = np.full((raw.n_spectra, len(masses)), np.nan)
     sigma = np.full_like(cps, np.nan)
-    separation, inflation, residual, starts, nodes = [], [], [], [], []
+    separation, inflation, residual, starts, nodes, parameters, located_bins = [], [], [], [], [], [], []
     total, total_baseline, total_model = (np.zeros(raw.n_samples) for _ in range(3))
     bins = np.arange(raw.n_samples, dtype=float)
     reference = reference_masses = node_masses = None
@@ -297,6 +305,8 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
         separation.append(fitter.separation)
         inflation.append(fitter.inflation)
         residual.append(calibrated.residual_ppm)
+        parameters.append([calibrated.calibration.p1, calibrated.calibration.p2, calibrated.calibration.p3])
+        located_bins.append(calibrated.bins)
         starts.append(start)
         if reference is None:
             reference, node_masses = calibrated.calibration, nodes_here.masses
@@ -327,4 +337,5 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
     return FileFit(raw.time, all_masses, cps, sigma, separation, inflation,
                    peak_shape, np.array(residual), total / n, total_baseline / n, total_model / n,
                    reference, raw.counts_to_cps, raw.units_per_ion, calibrant_masses, np.array(starts),
-                   np.asarray(node_masses), np.array(nodes), tied_to, tied_ratio)
+                   np.asarray(node_masses), np.array(nodes), tied_to, tied_ratio,
+                   np.array(parameters), np.array(located_bins), model)

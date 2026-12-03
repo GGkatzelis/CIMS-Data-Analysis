@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from fairtof.evaluation import evaluate
+from fairtof.evaluation import calibration_leave_one_out, evaluate
 from fairtof.fit import fit_file
 from fairtof.masscal import Calibration
 from fairtof.peaklist import Peak, PeakList, ion_mass
@@ -99,3 +99,26 @@ def test_the_baseline_under_a_peak_is_given_as_a_share_of_its_signal(fit):
     toluene = next(p for p in evaluate(fit, LISTED).peaks if p.name == "toluene")
     fwhm_bins = CAL.bin(TOLUENE * (1 + 0.5 / 2200.0)) - CAL.bin(TOLUENE * (1 - 0.5 / 2200.0))
     assert toluene.baseline_share == pytest.approx(3.0 * fwhm_bins * BASELINE / 9000.0, rel=0.1)   # over +-1.5 widths
+
+
+def test_a_calibration_ion_left_out_of_the_fit_is_still_found_at_its_mass(fit):
+    left_out = calibration_leave_one_out(fit)
+    assert left_out.shape == fit.calibration_residual_ppm.shape == (4, 5) and np.all(np.isfinite(left_out))
+    assert np.all(np.abs(left_out) >= np.abs(fit.calibration_residual_ppm) - 1e-9)   # never better than when it takes part
+    assert np.abs(left_out).max() < 8.0
+    # the mass axis of each block is kept, and gives the located peaks their mass
+    p1, p2, p3 = fit.calibration_parameters.T
+    assert fit.calibration_model == "sqrt" and np.all(p3 == 0.5) and np.all(np.diff(p1) > 0)   # the drift put in
+    masses = ((fit.calibrant_bins - p2[:, None]) / p1[:, None]) ** 2
+    assert (masses / fit.calibrant_masses - 1) * 1e6 == pytest.approx(fit.calibration_residual_ppm, abs=1e-6)
+    check = next(c for c in evaluate(fit, LISTED).checks if "fitted without it" in c.question)
+    assert check.passed and "95 % within" in check.result
+
+
+def test_leave_one_out_skips_ions_that_were_not_used_in_a_block(fit):
+    import dataclasses
+    residual = fit.calibration_residual_ppm.copy()
+    residual[1, 2] = np.nan                                            # left out of the second block
+    left_out = calibration_leave_one_out(dataclasses.replace(fit, calibration_residual_ppm=residual))
+    assert np.isnan(left_out[1, 2]) and np.isfinite(np.delete(left_out.ravel(), 1 * 5 + 2)).all()
+    assert calibration_leave_one_out(dataclasses.replace(fit, calibrant_bins=None)) is None

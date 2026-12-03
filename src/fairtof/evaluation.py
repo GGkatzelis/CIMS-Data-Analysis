@@ -25,7 +25,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from fairtof.baseline import DEFAULT_WINDOW
-from fairtof.masscal import peak_position
+from fairtof.masscal import leave_one_out_ppm, peak_position
 
 # Limits of the checks in `evaluate`. First choices, to be reviewed.
 LIMITS = {
@@ -108,6 +108,9 @@ class Evaluation:
     baseline_change : per baseline window, (95th - 5th percentile) / median over the file.
     isotope_ratios : list of `IsotopeRatio`.
     checks : list of `Check`.
+    leave_one_out_ppm : mass error of each calibration ion in each block when the mass
+        axis is fitted without it, array (n_blocks, n_calibrants); nan where the ion was
+        not used in the block or too few ions remain. None if the fit holds no positions.
     """
 
     peaks: list
@@ -124,6 +127,7 @@ class Evaluation:
     baseline_change: np.ndarray
     isotope_ratios: list
     checks: list
+    leave_one_out_ppm: np.ndarray | None = None
 
 
 class _Sums:
@@ -257,12 +261,29 @@ def evaluate(fit, peak_list, min_cps=5.0, min_separation=3.0, exclude_ppm=1.0, i
     ratios = isotope_ratios(fit, peak_list)
     result = Evaluation(peaks, nominal[keep], unit_signal[keep] * fit.counts_to_cps, unit_misfit[keep], unit_leftover[keep], listed[keep],
                         fit.baseline_masses, baseline_sum / width * fit.counts_to_cps, excess, expected, clean, change,
-                        ratios, [])
-    result.checks.extend(_checks(fit, result))
+                        ratios, [], calibration_leave_one_out(fit))
+    result.checks.extend(_checks(fit, result, result.leave_one_out_ppm))
     return result
 
 
-def _checks(fit, ev):
+def calibration_leave_one_out(fit):
+    """Return the mass error in ppm of each calibration ion, per block, when the axis is fitted without it.
+
+    A calibration ion that takes part in the fit is always reproduced well; left out,
+    it is an unknown peak whose true mass is known. The lightest and the heaviest ion
+    are then outside the range of the others (extrapolation), so their numbers are
+    the largest. Returns None if the fit does not hold the located positions.
+    """
+    if fit.calibrant_bins is None or not fit.calibration_model:
+        return None
+    out = np.full(fit.calibrant_bins.shape, np.nan)
+    for row, (bins, residual) in enumerate(zip(fit.calibrant_bins, fit.calibration_residual_ppm)):
+        used = np.isfinite(residual) & np.isfinite(bins)
+        out[row, used] = leave_one_out_ppm(bins[used], fit.calibrant_masses[used], fit.calibration_model)
+    return out
+
+
+def _checks(fit, ev, left_out=None):
     """Summarise an `Evaluation` as a list of `Check`."""
     checks = []
 
@@ -278,6 +299,15 @@ def _checks(fit, ev):
     short = int(np.sum(~np.all(np.isfinite(fit.calibration_residual_ppm), axis=1)))
     add("Mass calibration", "In how many blocks of spectra was a calibration ion missing or left out?", short,
         f"{short} of {len(fit.block_start)} blocks", "for information", True)
+    if left_out is not None:
+        inner = np.abs(left_out[:, np.argsort(fit.calibrant_masses)[1:-1]])  # without the two ions at the ends
+        p95 = np.nanpercentile(inner, 95) if np.any(np.isfinite(inner)) else np.nan
+        ends = np.abs(left_out[:, [int(np.argmin(fit.calibrant_masses)), int(np.argmax(fit.calibrant_masses))]])
+        end_text = f"{np.nanmedian(ends):.1f} ppm" if np.any(np.isfinite(ends)) else "not testable"
+        limit = LIMITS["calibration_ppm"]
+        add("Mass calibration", "How well is a calibration ion reproduced when the mass axis is fitted without it?", p95,
+            f"95 % within {p95:.1f} ppm; the lightest and heaviest ion (outside the others): typically {end_text}",
+            f"{limit:g} ppm", p95 <= limit)
 
     free = [p for p in ev.peaks if p.independent]
     errors = np.array([p.mass_error_ppm for p in free])

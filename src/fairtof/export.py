@@ -49,7 +49,8 @@ def _safe_name(name, taken):
     return candidate
 
 
-def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ions=None, selection=None, candidates=None):
+def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ions=None, selection=None, candidates=None,
+                 evaluation=None, unexplained=None):
     """Write the NetCDF result file for one raw file and return its path.
 
     ``raw`` is the open raw file, ``fit`` the result of `fit.fit_file`, ``peak_list``
@@ -57,7 +58,11 @@ def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ion
     ``checks`` the optional list from `diagnostics.peak_checks`. ``calibration_ions``
     are the names of the calibration ions that were used (default: all of the
     settings), ``selection`` the `masscal.CalibrantSelection` they came from, if any,
-    and ``candidates`` the names of the ions that were offered to it.
+    and ``candidates`` the names of the ions that were offered to it. With ``evaluation``
+    (from `evaluation.evaluate`) the quality numbers of each peak and the checks are
+    written too, with ``unexplained`` (from `diagnostics.unexplained_signal`) the
+    places where signal was left over. The file then holds all that `fairtof.results`
+    and the viewer need: nothing has to be computed from the raw file again.
     """
     path = Path(path)
     calibration_ions = tuple(config.calibration_ions if calibration_ions is None else calibration_ions)
@@ -140,6 +145,67 @@ def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ion
                      "median number of ions in the peak per block")
             variable("calibration_candidate_resolution", ("calibration_candidate",), selection.resolution, "1",
                      "m/z divided by peak width (FWHM) of the ion")
+        if fit.calibration_parameters is not None:
+            data.calibration_model = fit.calibration_model
+            for column, (name, text) in enumerate([("p1", "factor"), ("p2", "offset in bins"), ("p3", "exponent")]):
+                variable(f"calibration_{name}", ("block",), fit.calibration_parameters[:, column], "1",
+                         f"mass axis of each block, bin = p1 * (m/z)^p3 + p2: {text}")
+            variable("calibration_ion_mass", ("calibration_ion",), fit.calibrant_masses, "Th", "m/z of the calibration ions used")
+            variable("calibration_ion_bin", ("block", "calibration_ion"), fit.calibrant_bins, "1",
+                     "bin at which each calibration ion was located in each block")
+        data.createDimension("baseline_node", len(fit.baseline_masses))
+        variable("baseline_mass", ("baseline_node",), fit.baseline_masses, "Th", "m/z at which the baseline is given")
+        variable("baseline", ("block", "baseline_node"), fit.baseline_nodes / fit.units_per_ion, "1",
+                 "baseline of each block in ions per bin and spectrum; between the nodes it is interpolated on the bin axis")
+        # File averages on the bin axis of the first block, for a look at the fit of any peak.
+        data.createDimension("bin", len(fit.mean_spectrum))
+        data.counts_to_cps = float(fit.counts_to_cps / fit.units_per_ion)
+        for name, values, text in [("average_spectrum", fit.mean_spectrum, "measured signal"),
+                                   ("average_baseline", fit.mean_baseline, "baseline"),
+                                   ("average_fit", fit.mean_model, "fitted peaks, isotope peaks included, without baseline")]:
+            item = data.createVariable(name, "f4", ("bin",), zlib=True, complevel=4, least_significant_digit=4)
+            item[:] = values / fit.units_per_ion
+            item.units, item.long_name = "1", f"file average of the {text}, in ions per bin and spectrum"
+            item.comment = ("Each block was shifted onto the bin axis of the first block before averaging. "
+                            "m/z of a bin: ((bin - average_p2) / average_p1)^(1 / average_p3); times counts_to_cps gives ions per second.")
+        data.average_p1, data.average_p2, data.average_p3 = (float(v) for v in (fit.calibration.p1, fit.calibration.p2, fit.calibration.p3))
+        if evaluation is not None:
+            columns = [("peak_mass_error", "mass_error_ppm", "ppm", "measured position minus listed m/z (strong, separate peaks that were not calibration ions)"),
+                       ("peak_resolution_measured", "resolution", "1", "measured m/z divided by peak width (same peaks)"),
+                       ("peak_resolution_assumed", "resolution_assumed", "1", "m/z divided by peak width as used in the fit"),
+                       ("peak_share_not_reproduced", "misfit", "1", "share of the signal within 1.5 peak widths that the fit does not reproduce, beyond counting noise"),
+                       ("peak_share_left_over", "leftover", "1", "net difference between signal and fit in the same range, as a share of the signal"),
+                       ("peak_baseline_share", "baseline_share", "1", "baseline under the peak relative to the signal in the same range"),
+                       ("peak_scatter_over_uncertainty", "noise_ratio", "1", "scatter of the time series divided by the counting uncertainty")]
+            for name, field, units, text in columns:
+                variable(name, ("peak",), [getattr(p, field) for p in evaluation.peaks], units, text)
+            variable("peak_position_measured", ("peak",), [float(p.independent) for p in evaluation.peaks], "1",
+                     "1 if the peak is strong and separate enough for its position and width to be measured, else 0")
+            data.createDimension("check", len(evaluation.checks))
+            for name, field, text in [("check_step", "step", "processing step the check belongs to"), ("check_question", "question", "what was tested"),
+                                      ("check_result", "result", "what was found"), ("check_limit", "limit", "limit applied")]:
+                _text_variable(data, name, "check", [getattr(c, field) for c in evaluation.checks], text)
+            variable("check_passed", ("check",), [np.nan if c.passed is None else float(c.passed) for c in evaluation.checks], "1",
+                     "1 within the limit, 0 outside, missing if it could not be tested")
+            data.createDimension("unit_mass", len(evaluation.unit_mass))
+            variable("unit_mass", ("unit_mass",), evaluation.unit_mass, "Th", "whole-number m/z with significant signal")
+            variable("unit_mass_signal", ("unit_mass",), evaluation.unit_signal, "s-1", "signal at this unit mass")
+            variable("unit_mass_share_not_reproduced", ("unit_mass",), evaluation.unit_misfit, "1",
+                     "share of that signal the fit does not reproduce, beyond counting noise")
+            variable("unit_mass_listed", ("unit_mass",), evaluation.unit_listed.astype(float), "1", "1 if the peak list has a peak at this unit mass")
+            if evaluation.leave_one_out_ppm is not None:
+                variable("calibration_leave_one_out", ("block", "calibration_ion"), evaluation.leave_one_out_ppm, "ppm",
+                         "mass error of each calibration ion when the mass axis of the block is fitted without it")
+        if unexplained is not None:
+            data.createDimension("unexplained", len(unexplained))
+            variable("unexplained_mass", ("unexplained",), [u.mass for u in unexplained], "Th", "m/z of signal the fit left over")
+            variable("unexplained_cps", ("unexplained",), [u.cps for u in unexplained], "s-1", "its size as a file average")
+            variable("unexplained_cps_uncertainty", ("unexplained",), [u.sigma for u in unexplained], "s-1", "counting uncertainty of that")
+            _text_variable(data, "unexplained_suggestions", "unexplained",
+                           ["; ".join(filter(None, [", ".join(f"switched off in the table: {n}" for n in u.switched_off),
+                                                    ", ".join(f"isotope peak of {n}" for n in u.isotope_of),
+                                                    ", ".join(f"{f} ({ppm:+.0f} ppm)" for f, _, ppm in u.formulas)])) for u in unexplained],
+                           "what the signal may be: table rows that are switched off, isotope peaks, formulas that fit")
         variable("shape_ion_mass", ("shape_ion",), model.masses, "Th", "m/z of the ions that define the peak shape")
         variable("shape_ion_resolution", ("shape_ion",), model.resolutions, "1", "m/z divided by peak width (FWHM)")
         variable("shape_axis", ("shape_point",), model.grid, "1", "distance from the peak centre in peak widths (FWHM)")
