@@ -23,6 +23,7 @@ raw file these files are written:
 | `<raw name>.fairtof.unexplained.csv` | Signal the fit left over, with switched-off table rows and candidate formulas at that mass |
 | `<raw name>.fairtof.peak_checks.csv` | Every listed peak with remarks where it is not detected, negative or not separable from a neighbour |
 | `<raw name>.fairtof.evaluation.csv` | Quality numbers per peak: measured position and width of strong separate peaks, share of the signal the fit does not reproduce, scatter against counting uncertainty |
+| `fairtof_history_<instrument>.csv` | One line of quality numbers per processed file (resolution, baseline, calibration, calibration ions used ...). Each file is compared with the 20 files measured before it; what is unusual for the instrument is reported as a check |
 | `<raw name>.fairtof.report.html` | With `--report` (needs matplotlib): the checks of mass calibration, mass assignment, peak shape, peak fit, baseline, uncertainty and isotope ratios, with figures |
 
 `fairtof view` (needs PyQt6 and matplotlib: `pip install -e .[viewer]`) opens a result file in a window: the checks of each
@@ -49,6 +50,7 @@ peaks tied to their main peaks) for every spectrum.
 | `src/fairtof/peaklist.py` | Peak tables, formula masses, isotopes |
 | `src/fairtof/diagnostics.py` | Review of a fitted file: unexplained signal, doubtful peaks |
 | `src/fairtof/evaluation.py` | Checks of each processing step, computed from the file itself |
+| `src/fairtof/history.py` | Instrument history: each file compared with the files measured before it |
 | `src/fairtof/report.py` | Quality report with figures (HTML) |
 | `src/fairtof/export.py` | Result files with provenance |
 | `src/fairtof/results.py` | Reads a result file back: every number of an ion, the part of each peak in the averaged signal |

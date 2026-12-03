@@ -77,6 +77,8 @@ def settings(folder, text, name="settings.toml"):
     (BASE.replace("[calibration]", "suggest_elements = [\"S\"]\n[calibration]"), "largest number of atoms per element"),
     (BASE.replace("[calibration]", "suggest_elements = { S = 0 }\n[calibration]"), "largest number of atoms per element"),
     (BASE.replace("[calibration]", "suggest_elements = { Xe = 1 }\n[calibration]"), "cannot be added"),
+    (BASE + "[instrument]\nchanged = \"last autumn\"\n", "must be a date"),
+    (BASE + "[instrument]\nchanged = 3\n", "must be a date"),
 ])
 def test_wrong_settings_are_reported_with_the_file_name(folder, text, message):
     with pytest.raises(ValueError) as problem:
@@ -95,6 +97,10 @@ def test_defaults_and_relative_paths_of_the_settings(folder):
     assert absolute.output_directory == folder / "abs" and absolute.peak_table == folder / "table.csv"
     off = load_config(settings(folder, BASE + 'select = false\nions = ["H3[18O]+", "C3H7O+", "C7H9+"]\n'))
     assert not off.select_calibrants and not off.use_peak_list  # the peak list is only used when ions are tested
+    assert config.history and config.changed is None
+    dated = load_config(settings(folder, BASE + "[instrument]\nchanged = 2023-09-01\n[output]\nhistory = false\n"))
+    assert dated.changed == "2023-09-01" and not dated.history       # a date as TOML writes it, or as text
+    assert load_config(settings(folder, BASE + '[instrument]\nchanged = "2023-09-01"\n')).changed == "2023-09-01"
 
 
 # ── Calibration candidates from the peak list ────────────────────────────────

@@ -8,6 +8,7 @@ result file. See ``examples/ptr_h3o.toml`` for a commented example.
 
 from __future__ import annotations
 
+import datetime
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,12 +16,12 @@ from pathlib import Path
 from fairtof.peaklist import EXTRA_ELEMENTS, ion_mass
 
 _ALLOWED = {
-    "instrument": {"name", "reagent_ion", "blanked"},
+    "instrument": {"name", "reagent_ion", "blanked", "changed"},
     "peak_table": {"path", "mode", "extra_ions", "suggest_elements"},
     "calibration": {"ions", "model", "search_ppm", "block", "select", "min_ions", "max_offset_ppm", "use_peak_list"},
     "peak_shape": {"ions"},
     "fit": {"half_window", "isotope_threshold", "tie_listed_isotopes"},
-    "output": {"directory", "review", "report"},
+    "output": {"directory", "review", "report", "history"},
 }
 
 
@@ -52,6 +53,8 @@ class Config:
     review: bool
     report: bool
     blanked: tuple = ()
+    history: bool = True
+    changed: str | None = None
     suggest_elements: dict = field(default_factory=dict)
 
 
@@ -110,6 +113,13 @@ def load_config(path):
         fail(f"'suggest_elements' in [peak_table]: {sorted(set(elements) - set(EXTRA_ELEMENTS))} cannot be added; "
              f"possible: {sorted(EXTRA_ELEMENTS)}")
 
+    changed = get("instrument", "changed")
+    if changed is not None:
+        try:
+            changed = datetime.date.fromisoformat(str(changed)).isoformat()
+        except ValueError:
+            fail("'changed' in [instrument] must be a date, written as 2023-09-01")
+
     select = bool(get("calibration", "select", True))
     use_peak_list = bool(get("calibration", "use_peak_list", select))
     if use_peak_list and not select:
@@ -149,4 +159,5 @@ def load_config(path):
         tie_listed_isotopes=bool(get("fit", "tie_listed_isotopes", True)),
         output_directory=directory, review=bool(get("output", "review", True)),
         report=bool(get("output", "report", False)), blanked=blanked, suggest_elements=dict(elements),
+        history=bool(get("output", "history", True)), changed=changed,
     )

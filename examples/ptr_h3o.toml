@@ -8,6 +8,9 @@ reagent_ion = "H3O+"          # copied into the result files as well; it does no
 # the detector). What is left there is no peak: table rows in these ranges are not fitted, and
 # the checks and the search for unexplained signal pass them over. Each range as [low, high].
 # blanked = [[18.5, 19.5], [36.5, 37.5]]
+# Date of the last change to the instrument (detector, voltages, inlet). Each file is compared with
+# the files measured before it (see history below); files from before this date are left out of that.
+# changed = 2023-09-01
 
 [peak_table]
 # Peak evaluation table (";"-separated: Evaluate;Compound;Formula;m_peak;...).
@@ -63,3 +66,7 @@ tie_listed_isotopes = true    # a table row that is an isotope peak of another r
 # directory = "results"       # default: next to each raw file
 review = true                 # also write the lists of unexplained signal, doubtful peaks and quality numbers
 report = false                # also write a quality report with figures (needs matplotlib)
+# Keep a line of quality numbers per file in fairtof_history_<instrument name>.csv next to the results, and
+# compare each file with the 20 files measured before it: what is unusual for this instrument is reported
+# as a check, also if it is within every fixed limit. Give each instrument its own name above.
+history = true

@@ -18,7 +18,7 @@ def write_raw_file():
     """
 
     def write(path, peaks, n_bins=240_000, writes=2, bufs=5, seed=0, baseline=0.05, resolution=2200.0,
-              segments=1, calibration_mode=0, traces=True):
+              segments=1, calibration_mode=0, traces=True, start_day=0):
         cal = TEST_CALIBRATION
         expected = synthetic_spectrum(n_bins, cal.p1, cal.p2, peaks, resolution, baseline=baseline)
         data = np.random.default_rng(seed).poisson(expected, size=(writes, bufs, segments, n_bins)).astype("f4")
@@ -34,7 +34,7 @@ def write_raw_file():
             timing = h5.create_group("TimingData")
             timing.create_dataset("BufTimes", data=np.arange(writes * bufs, dtype="f8").reshape(writes, bufs) * 30.0)
             timing.attrs["TofPeriod"] = np.array([35000])
-            timing.attrs["AcquisitionTimeZero"] = np.array([133334198233010000], dtype="u8")
+            timing.attrs["AcquisitionTimeZero"] = np.array([133334198233010000 + start_day * 864000000000], dtype="u8")
             if traces:
                 valves = h5.create_group("AddTraces/PTR-Misc")
                 valves.create_dataset("TwInfo", data=np.array([b"DO3_Set[]  "], dtype="S256"))
