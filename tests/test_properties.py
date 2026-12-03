@@ -155,6 +155,35 @@ def test_suggested_formulas_lie_within_the_tolerance_closest_first(mass, toleran
         assert {f for f, *_ in found} <= {f for f, *_ in candidate_formulas(mass, tolerance, radicals=True)}
 
 
+@MEDIUM
+@given(formulas(), st.floats(2.0, 30.0))
+def test_an_ion_is_among_the_suggestions_for_its_own_mass_if_its_elements_are_allowed(formula, tolerance):
+    text, atoms = formula
+    extra = {e: n for e, n in atoms.items() if e not in "CHNO"}
+    assume(atoms.get("N", 0) <= 2 and atoms.get("O", 0) <= 8)
+    most_h = 2 * atoms["C"] + atoms.get("N", 0) + 3 + 2 * atoms.get("Si", 0) - atoms.get("Cl", 0)
+    assume(atoms["H"] <= most_h)                                         # no more hydrogen than the atoms can bind
+    mass = ion_mass(text)
+    found = candidate_formulas(mass, tolerance, radicals=True, extra=extra)
+    same = [f for f, m, d in found if abs(m - mass) < 1e-9]
+    assert len(same) == 1 and parse_formula(same[0]) == (atoms, 1)
+    for f, m, d in found:                                                # nothing but the allowed elements, within their numbers
+        parsed, _ = parse_formula(f)
+        assert set(parsed) <= set("CHNO") | set(extra) and all(parsed.get(e, 0) <= n for e, n in extra.items())
+        assert m == pytest.approx(ion_mass(f), rel=1e-12) and abs(d) <= tolerance + 1e-9
+    closed = {f for f, *_ in candidate_formulas(mass, tolerance, extra=extra)}
+    assert closed <= {f for f, *_ in found}
+    odd = atoms["H"] + atoms.get("N", 0) + atoms.get("Cl", 0)            # an odd number of odd-valent atoms: closed shell
+    assert (same[0] in closed) == (odd % 2 == 1)
+    if extra:                                                            # and without the extra elements it is not suggested
+        assert same[0] not in {f for f, *_ in candidate_formulas(mass, tolerance, radicals=True)}
+
+
+def test_unknown_elements_for_suggestions_are_refused():
+    with pytest.raises(ValueError, match="cannot be added"):
+        candidate_formulas(100.0, 10.0, extra={"Xe": 1})
+
+
 @CHEAP
 @given(formulas(), st.integers(0, 2), st.booleans())
 def test_a_listed_isotope_peak_is_tied_to_the_lighter_peak_at_no_more_than_its_height(formula, n_13c, keep_free):

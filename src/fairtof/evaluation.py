@@ -196,7 +196,7 @@ def isotope_ratios(fit, peak_list, significance=10.0):
     return ratios
 
 
-def evaluate(fit, peak_list, min_cps=5.0, min_separation=3.0, exclude_ppm=1.0, isotope_threshold=1e-4):
+def evaluate(fit, peak_list, min_cps=5.0, min_separation=3.0, exclude_ppm=1.0, isotope_threshold=1e-4, blanked=()):
     """Evaluate a `fit.FileFit` made with ``peak_list``; return an `Evaluation`.
 
     Position and width are measured for "independent" peaks: file average of at
@@ -204,6 +204,8 @@ def evaluate(fit, peak_list, min_cps=5.0, min_separation=3.0, exclude_ppm=1.0, i
     no isotope peak of another ion of more than 2 % of their size within that
     distance, and not a calibration ion (within ``exclude_ppm``). A neighbour that
     is missing from the peak list is not excluded: it shows as a mass error.
+    Unit masses within the m/z ranges ``blanked`` (pairs of low, high) are left out:
+    there the instrument suppresses the signal and nothing is to be reproduced.
     """
     cal, shape_model, sums = fit.calibration, fit.peak_shape.model, _Sums(fit)
     masses, names = fit.masses, peak_list.names
@@ -240,6 +242,8 @@ def evaluate(fit, peak_list, min_cps=5.0, min_separation=3.0, exclude_ppm=1.0, i
     # Per whole-number m/z: everything between 0.2 below and 0.4 above it (the rest is baseline window).
     nominal = np.arange(int(np.ceil(masses.min())) - 1, int(np.floor(masses.max())) + 2, dtype=float)
     nominal = nominal[nominal >= 1]
+    for low, high in blanked:
+        nominal = nominal[(nominal < low) | (nominal > high)]
     unit_signal, unit_misfit, unit_leftover, _ = sums.quality(cal.bin(nominal - 0.2), cal.bin(nominal + DEFAULT_WINDOW[0]))
     keep = np.isfinite(unit_misfit)
     listed = np.array([np.any((masses >= m - 0.2) & (masses < m + DEFAULT_WINDOW[0])) for m in nominal], dtype=bool)

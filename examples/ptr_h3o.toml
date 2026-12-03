@@ -4,6 +4,10 @@
 [instrument]
 name = "PTR-ToF-MS"          # free text, copied into the result files
 reagent_ion = "H3O+"          # copied into the result files as well; it does not change the processing
+# Mass ranges in which the instrument suppresses the signal (often the reagent ions, to protect
+# the detector). What is left there is no peak: table rows in these ranges are not fitted, and
+# the checks and the search for unexplained signal pass them over. Each range as [low, high].
+# blanked = [[18.5, 19.5], [36.5, 37.5]]
 
 [peak_table]
 # Peak evaluation table (";"-separated: Evaluate;Compound;Formula;m_peak;...).
@@ -17,6 +21,10 @@ mode = 1                      # rows whose "Evaluate" column has this value are 
 # Do not list ions that the instrument blanks out (often H3O+ and H5O2+): there is no
 # peak to fit, and their isotope peaks would be tied to a wrong signal.
 extra_ions = ["N2+", "N2H+", "O2+"]
+# Where the fit leaves signal unexplained, formulas that fit the mass are suggested. They are made
+# of C, H, N and O; name here what else can occur with this ionisation and sample, with the largest
+# number of atoms (possible: S, Si, P, F, Cl, Br, I). Each element makes the suggestions less sure.
+# suggest_elements = { S = 1, Si = 3 }
 
 [calibration]
 # Candidate calibration ions. Each file is tested: an ion is used if it is present,

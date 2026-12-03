@@ -11,6 +11,7 @@ assignment.
 from __future__ import annotations
 
 import csv
+import itertools
 import re
 from dataclasses import dataclass, field
 
@@ -340,7 +341,14 @@ def read_peak_table(path, mode=1, tolerance_ppm=50.0):
     return PeakList(tuple(peaks), tuple(notes), tuple(sorted(unused, key=lambda p: p.mass)))
 
 
-def candidate_formulas(mass, tolerance_ppm, max_n=2, max_o=8, radicals=False):
+# Elements that `candidate_formulas` can add to C, H, N, O: how many hydrogen atoms each atom adds to
+# the most a formula can hold (its bonds less two), and whether it counts like H or N in the rule
+# that tells closed-shell ions from radicals (an odd number of bonds).
+EXTRA_ELEMENTS = {"S": (0, False), "Si": (2, False), "P": (1, True), "F": (-1, True), "Cl": (-1, True), "Br": (-1, True),
+                  "I": (-1, True)}
+
+
+def candidate_formulas(mass, tolerance_ppm, max_n=2, max_o=8, radicals=False, extra=None):
     """Return ion formulas CcHhNnOo+ whose m/z lies within ``tolerance_ppm`` of ``mass``.
 
     The result is a list of (formula, m/z, deviation in ppm), closest first. Only
@@ -348,27 +356,44 @@ def candidate_formulas(mass, tolerance_ppm, max_n=2, max_o=8, radicals=False):
     molecules); ``radicals=True`` also returns radical cations such as C6H6+. The
     number of hydrogen atoms is limited to what the other atoms can bind.
 
+    ``extra`` adds other elements: a dict from element (see `EXTRA_ELEMENTS`) to the
+    largest number of its atoms, e.g. ``{"S": 1, "Si": 3}``. Which elements can occur
+    depends on the ionisation and on what is sampled; every element added makes the
+    list longer and the right formula harder to tell, so add only what is expected.
+
     At the mass accuracy of an unexplained shoulder several formulas usually fit;
     the list narrows the choice, it does not make it.
     """
+    extra = dict(extra or {})
+    unknown = sorted(set(extra) - set(EXTRA_ELEMENTS))
+    if unknown:
+        raise ValueError(f"elements {unknown} cannot be added to formula suggestions; possible: {sorted(EXTRA_ELEMENTS)}")
     h_mass, c_mass, n_mass, o_mass = (ISOTOPE_MASS[s] for s in "HCNO")
     target = mass + ELECTRON_MASS
     window = mass * tolerance_ppm * 1e-6
     found = []
-    for n in range(max_n + 1):
-        for o in range(max_o + 1):
-            rest = target - n * n_mass - o * o_mass
-            if rest < -window:
-                break
-            for c in range(int((rest + window) / c_mass) + 1):
-                h = round((rest - c * c_mass) / h_mass)
-                if h < 0 or h > 2 * c + n + 3:
-                    continue
-                if not radicals and (h + n) % 2 == 0:
-                    continue
-                exact = c * c_mass + h * h_mass + n * n_mass + o * o_mass - ELECTRON_MASS
-                if abs(exact - mass) <= window and c + h + n + o > 0:
-                    parts = [(s, k) for s, k in (("C", c), ("H", h), ("N", n), ("O", o)) if k]
-                    formula = "".join(s if k == 1 else f"{s}{k}" for s, k in parts) + "+"
-                    found.append((formula, exact, (exact / mass - 1.0) * 1e6))
+    elements = sorted(extra)
+    for counts in itertools.product(*(range(int(extra[e]) + 1) for e in elements)):
+        others = [(e, k) for e, k in zip(elements, counts) if k]
+        other_mass = sum(ISOTOPE_MASS[e] * k for e, k in others)
+        more_h = sum(EXTRA_ELEMENTS[e][0] * k for e, k in others)
+        odd = sum(k for e, k in others if EXTRA_ELEMENTS[e][1])
+        if other_mass > target + window:
+            continue
+        for n in range(max_n + 1):
+            for o in range(max_o + 1):
+                rest = target - other_mass - n * n_mass - o * o_mass
+                if rest < -window:
+                    break
+                for c in range(int((rest + window) / c_mass) + 1):
+                    h = round((rest - c * c_mass) / h_mass)
+                    if h < 0 or h > 2 * c + n + 3 + more_h:
+                        continue
+                    if not radicals and (h + n + odd) % 2 == 0:
+                        continue
+                    exact = c * c_mass + h * h_mass + n * n_mass + o * o_mass + other_mass - ELECTRON_MASS
+                    if abs(exact - mass) <= window and c + h + n + o > 0:
+                        parts = [(s, k) for s, k in [("C", c), ("H", h), ("N", n), ("O", o)] + others if k]
+                        formula = "".join(s if k == 1 else f"{s}{k}" for s, k in parts) + "+"
+                        found.append((formula, exact, (exact / mass - 1.0) * 1e6))
     return sorted(found, key=lambda item: abs(item[2]))

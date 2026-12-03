@@ -14,7 +14,7 @@ from fairtof.export import write_evaluation, write_peak_checks, write_result, wr
 from fairtof.fit import fit_file
 from fairtof.io import TofDaqFile
 from fairtof.masscal import select_calibrants
-from fairtof.peaklist import ion_mass, read_peak_table
+from fairtof.peaklist import PeakList, ion_mass, read_peak_table
 
 
 @dataclass(frozen=True)
@@ -37,6 +37,10 @@ class Processed:
 def load_peak_list(config):
     """Return the `peaklist.PeakList` of a run: the table plus extra ions and calibration ions."""
     table = read_peak_table(config.peak_table, config.peak_table_mode)
+    hidden = [p for p in table.peaks if any(low <= p.mass <= high for low, high in config.blanked)]
+    if hidden:  # no peak can be fitted where the instrument suppresses the signal
+        notes = tuple(f"{p.name} not fitted: m/z {p.mass:.3f} lies in a blanked mass range" for p in hidden)
+        table = PeakList(tuple(p for p in table.peaks if p not in hidden), table.notes + notes, table.unused)
     return table.with_ions(list(config.extra_ions) + list(config.calibration_ions))
 
 
@@ -114,8 +118,9 @@ def process_file(raw_path, config, output_directory=None, report=None):
             block=config.block, model=config.calibration_model, search_ppm=config.search_ppm,
             half_window=config.half_window, reject_ppm=reject_ppm)
         checks = peak_checks(fit, peak_list.names)
-        evaluation = evaluate(fit, peak_list, isotope_threshold=config.isotope_threshold)
-        unexplained = unexplained_signal(fit, peak_list) if config.review else None
+        evaluation = evaluate(fit, peak_list, isotope_threshold=config.isotope_threshold, blanked=config.blanked)
+        unexplained = (unexplained_signal(fit, peak_list, extra_elements=config.suggest_elements, blanked=config.blanked)
+                       if config.review else None)
         write_result(target, raw, fit, peak_list, config, checks, calibration_ions, selection, names, evaluation, unexplained)
         review_files, n_unexplained = (), 0
         stem = target.with_suffix("")

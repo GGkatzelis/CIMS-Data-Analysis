@@ -44,7 +44,7 @@ class Unexplained:
 
 
 def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0.1, min_cps=0.0,
-                       tolerance_fwhm=0.2, max_formulas=3):
+                       tolerance_fwhm=0.2, max_formulas=3, extra_elements=None, blanked=()):
     """Return the peaks left over in the file-average residual, largest first.
 
     The residual (data minus baseline minus fitted peaks) is searched with a peak of
@@ -57,7 +57,10 @@ def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0
 
     ``peak_list`` is the `peaklist.PeakList` that was fitted; with it the report names
     the nearest peak and switched-off table entries or isotope peaks at the place.
-    Candidate formulas are those within ``tolerance_fwhm`` peak widths.
+    Candidate formulas are those within ``tolerance_fwhm`` peak widths; they are made
+    of C, H, N, O and the ``extra_elements`` (see `peaklist.candidate_formulas`).
+    Nothing is reported within the m/z ranges ``blanked`` (pairs of low, high), where
+    the instrument suppresses the signal and what is left is no peak.
     """
     model_shape, cal = fit.peak_shape.model, fit.calibration
     n_bins = len(fit.mean_spectrum)
@@ -89,6 +92,8 @@ def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0
     mass, area, sigma, nearby, width = np.array(found).T
     significance = area / np.maximum(sigma, 1e-12)
     keep = (significance >= min_significance) & (area >= min_fraction * nearby) & (area * fit.counts_to_cps >= min_cps)
+    for low, high in blanked:
+        keep &= (mass < low) | (mass > high)
     # A leftover peak also raises the search result on its flanks; only the place
     # where the result is highest within one peak width (four steps) either way counts.
     padded = np.pad(area, 4, constant_values=-np.inf)
@@ -111,7 +116,7 @@ def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0
                     if abs(p.mass - mass[i]) <= 2.0 * tolerance)
         parents = tuple(names[j] for j, satellites in enumerate(isotopes)
                         if any(abs(m - mass[i]) <= 2.0 * tolerance and ratio >= 0.001 for m, ratio in satellites))
-        formulas = tuple(candidate_formulas(mass[i], tolerance / mass[i] * 1e6)[:max_formulas])
+        formulas = tuple(candidate_formulas(mass[i], tolerance / mass[i] * 1e6, extra=extra_elements)[:max_formulas])
         report.append(Unexplained(float(mass[i]), float(area[i] * fit.counts_to_cps), float(sigma[i] * fit.counts_to_cps),
                                   names[k], float(abs(listed[k] - mass[i]) / width[i]), off, parents, formulas))
     return sorted(report, key=lambda item: -item.cps)

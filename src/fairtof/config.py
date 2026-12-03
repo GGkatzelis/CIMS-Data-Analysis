@@ -9,14 +9,14 @@ result file. See ``examples/ptr_h3o.toml`` for a commented example.
 from __future__ import annotations
 
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from fairtof.peaklist import ion_mass
+from fairtof.peaklist import EXTRA_ELEMENTS, ion_mass
 
 _ALLOWED = {
-    "instrument": {"name", "reagent_ion"},
-    "peak_table": {"path", "mode", "extra_ions"},
+    "instrument": {"name", "reagent_ion", "blanked"},
+    "peak_table": {"path", "mode", "extra_ions", "suggest_elements"},
     "calibration": {"ions", "model", "search_ppm", "block", "select", "min_ions", "max_offset_ppm", "use_peak_list"},
     "peak_shape": {"ions"},
     "fit": {"half_window", "isotope_threshold", "tie_listed_isotopes"},
@@ -51,6 +51,8 @@ class Config:
     output_directory: Path | None
     review: bool
     report: bool
+    blanked: tuple = ()
+    suggest_elements: dict = field(default_factory=dict)
 
 
 def load_config(path):
@@ -88,9 +90,25 @@ def load_config(path):
                 ion_mass(formula)
             except ValueError as problem:
                 fail(f"'{key}' in [{section}]: {problem}")
+        hidden = [ion for ion in value if any(low <= ion_mass(ion) <= high for low, high in blanked)]
+        if hidden:
+            fail(f"'{key}' in [{section}]: {hidden} lie in a mass range that [instrument] blanked says the instrument suppresses")
         if len(set(value)) < len(value):
             fail(f"'{key}' in [{section}] names an ion twice: {sorted({ion for ion in value if value.count(ion) > 1})}")
         return tuple(value)
+
+    blanked = get("instrument", "blanked", [])
+    if not isinstance(blanked, list) or not all(
+            isinstance(pair, list) and len(pair) == 2 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in pair)
+            and 0 < pair[0] < pair[1] for pair in blanked):
+        fail("'blanked' in [instrument] must be a list of m/z ranges, each as [low, high] with low below high")
+    blanked = tuple((float(low), float(high)) for low, high in blanked)
+    elements = get("peak_table", "suggest_elements", {})
+    if not isinstance(elements, dict) or not all(isinstance(n, int) and not isinstance(n, bool) and n >= 1 for n in elements.values()):
+        fail("'suggest_elements' in [peak_table] must give the largest number of atoms per element, e.g. { S = 1, Si = 3 }")
+    if set(elements) - set(EXTRA_ELEMENTS):
+        fail(f"'suggest_elements' in [peak_table]: {sorted(set(elements) - set(EXTRA_ELEMENTS))} cannot be added; "
+             f"possible: {sorted(EXTRA_ELEMENTS)}")
 
     select = bool(get("calibration", "select", True))
     use_peak_list = bool(get("calibration", "use_peak_list", select))
@@ -130,5 +148,5 @@ def load_config(path):
         half_window=float(get("fit", "half_window", 4.0)), isotope_threshold=float(get("fit", "isotope_threshold", 1e-4)),
         tie_listed_isotopes=bool(get("fit", "tie_listed_isotopes", True)),
         output_directory=directory, review=bool(get("output", "review", True)),
-        report=bool(get("output", "report", False)),
+        report=bool(get("output", "report", False)), blanked=blanked, suggest_elements=dict(elements),
     )

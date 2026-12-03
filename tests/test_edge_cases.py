@@ -69,6 +69,14 @@ def settings(folder, text, name="settings.toml"):
     (BASE.replace("block = 5", "block = 0"), "whole number of spectra"),
     (BASE.replace("block = 5", "block = 2.5"), "whole number of spectra"),
     (BASE + 'ions = ["H3[18O]+", "C3H7O+", "C7H9+"]\n[peak_shape]\nions = []\n', "must be one or more of the"),
+    (BASE + "[instrument]\nblanked = [18.5, 19.5]\n", "must be a list of m/z ranges"),
+    (BASE + "[instrument]\nblanked = [[19.5, 18.5]]\n", "must be a list of m/z ranges"),
+    (BASE + "[instrument]\nblanked = [[18.5, 19.5, 20.0]]\n", "must be a list of m/z ranges"),
+    (BASE + 'ions = ["H3O+", "C3H7O+", "C7H9+"]\n[instrument]\nblanked = [[18.5, 19.5]]\n', "lie in a mass range"),
+    (BASE.replace("[calibration]", 'extra_ions = ["H5O2+"]\n[calibration]') + "[instrument]\nblanked = [[36.5, 37.5]]\n", "lie in a mass range"),
+    (BASE.replace("[calibration]", "suggest_elements = [\"S\"]\n[calibration]"), "largest number of atoms per element"),
+    (BASE.replace("[calibration]", "suggest_elements = { S = 0 }\n[calibration]"), "largest number of atoms per element"),
+    (BASE.replace("[calibration]", "suggest_elements = { Xe = 1 }\n[calibration]"), "cannot be added"),
 ])
 def test_wrong_settings_are_reported_with_the_file_name(folder, text, message):
     with pytest.raises(ValueError) as problem:
@@ -135,6 +143,38 @@ def test_too_few_usable_ions_in_a_file_is_reported_not_guessed(folder, tmp_path,
     write_raw_file(folder / "empty.h5", [(ion_mass("C3H7O+"), 40000.0)])
     with pytest.raises(ValueError, match="only 1 calibration ions are present"):
         process_file(folder / "empty.h5", load_config(settings(folder, BASE)), tmp_path)
+
+
+def test_blanked_ranges_are_not_fitted_not_checked_and_not_searched(folder, tmp_path, write_raw_file):
+    # what an instrument leaves of a blanked reagent ion: the peak at m/z 59 stands in for it here
+    plain = load_config(settings(folder, BASE))
+    blanked = load_config(settings(folder, BASE + "[instrument]\nblanked = [[58.5, 59.5]]\n", "blanked.toml"))
+    assert blanked.blanked == ((58.5, 59.5),) and plain.blanked == ()
+    peak_list = load_peak_list(blanked)
+    assert "Acetone_59" in load_peak_list(plain).names and "Acetone_59" not in peak_list.names
+    assert any("Acetone_59 not fitted" in note and "blanked" in note for note in peak_list.notes)
+    done = process_file(folder / "strong.h5", blanked, tmp_path)
+    with netCDF4.Dataset(done.result) as data:
+        assert 59 not in np.asarray(data["unit_mass"][:]) and 45 in np.asarray(data["unit_mass"][:])
+        assert not np.any(np.abs(np.asarray(data["unexplained_mass"][:]) - 59.049) < 0.5)   # 40000 ions there, and no word
+    # without the setting the same signal, now unlisted, is reported
+    (folder / "short.csv").write_text("\n".join(line for line in TABLE.splitlines() if "Acetone" not in line), encoding="latin1")
+    open_ = load_config(settings(folder, BASE.replace("table.csv", "short.csv"), "open.toml"))
+    with netCDF4.Dataset(process_file(folder / "strong.h5", open_, tmp_path / "open").result) as data:
+        assert np.any(np.abs(np.asarray(data["unexplained_mass"][:]) - 59.049) < 0.01)
+        assert 59 in np.asarray(data["unit_mass"][:])
+
+
+def test_elements_named_in_the_settings_appear_in_the_suggestions(folder, tmp_path, write_raw_file):
+    dms = ion_mass("C2H7S+")                                           # dimethyl sulfide, protonated: m/z 63.026
+    write_raw_file(folder / "sulfur.h5", [(ion_mass(ion), 40000.0) for ion in STRONG] + [(dms, 5000.0)])
+    for text, expected in ((BASE, False), (BASE.replace("[calibration]", "suggest_elements = { S = 1 }\n[calibration]"), True)):
+        config = load_config(settings(folder, text, "sulfur.toml"))
+        assert config.suggest_elements == ({"S": 1} if expected else {})
+        with netCDF4.Dataset(process_file(folder / "sulfur.h5", config, tmp_path / str(expected)).result) as data:
+            at = int(np.argmin(np.abs(np.asarray(data["unexplained_mass"][:]) - dms)))
+            assert abs(data["unexplained_mass"][at] - dms) < 0.003
+            assert ("C2H7S+" in data["unexplained_suggestions"][at]) == expected
 
 
 # ── Locating peaks and fitting the mass axis ─────────────────────────────────
