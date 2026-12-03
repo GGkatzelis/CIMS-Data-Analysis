@@ -26,7 +26,6 @@ import numpy as np
 
 from fairtof.baseline import DEFAULT_WINDOW
 from fairtof.masscal import peak_position
-from fairtof.peaklist import _abundance, _composition, ion_mass
 
 # Limits of the checks in `evaluate`. First choices, to be reviewed.
 LIMITS = {
@@ -169,23 +168,23 @@ def _noise_ratio(cps, sigma):
 
 
 def isotope_ratios(fit, peak_list, significance=10.0):
-    """Compare listed peaks that are the same ion with different isotopes with natural abundance."""
+    """Compare listed peaks that are the same ion with different isotopes with natural abundance.
+
+    Only pairs in which both peaks are fitted freely and clearly detected are
+    compared, and only where the abundances of the isotopes are tabulated.
+    """
     mean = np.nanmean(fit.cps, axis=0)
     mean_sigma = np.sqrt(np.nansum(fit.sigma**2, axis=0)) / np.maximum(np.isfinite(fit.sigma).sum(axis=0), 1)
-    families = {}
-    for index, peak in enumerate(peak_list.peaks):
-        try:
-            if abs(ion_mass(peak.formula) / peak.mass - 1.0) > 1e-6:
-                continue
-            totals, heavy, charge = _composition(peak.formula)
-        except ValueError:
-            continue
-        if mean[index] > significance * mean_sigma[index]:
-            families.setdefault((tuple(sorted(totals.items())), charge), []).append((index, _abundance(totals, heavy)))
     ratios = []
-    for members in families.values():
-        (first, first_abundance), others = members[0], members[1:]
-        for index, abundance in others:
+    for members in peak_list._families().values():
+        usable = [(index, abundance, isotopes) for index, abundance, isotopes in members
+                  if fit.tied_to[index] < 0 and mean[index] > significance * mean_sigma[index]]
+        if len(usable) < 2:
+            continue
+        first, first_abundance, first_isotopes = usable[0]
+        for index, abundance, isotopes in usable[1:]:
+            if isotopes == first_isotopes:
+                continue
             measured = mean[index] / mean[first]
             uncertainty = measured * np.hypot(mean_sigma[index] / mean[index], mean_sigma[first] / mean[first])
             ratios.append(IsotopeRatio(peak_list.peaks[first].name, peak_list.peaks[index].name, float(measured),
@@ -213,8 +212,9 @@ def evaluate(fit, peak_list, min_cps=5.0, min_separation=3.0, exclude_ppm=1.0, i
     signal, misfit, leftover, under = sums.quality(cal.bin(masses - 1.5 * fwhm), cal.bin(masses + 1.5 * fwhm))
     noise = _noise_ratio(fit.cps, fit.sigma)
     is_calibrant = np.array([np.any(np.abs(fit.calibrant_masses / mass - 1.0) * 1e6 <= exclude_ppm) for mass in masses])
-    independent = (mean >= min_cps) & (fit.separation >= min_separation) & ~is_calibrant
-    for parent, satellites in enumerate(peak_list.isotope_peaks(isotope_threshold)):
+    independent = (mean >= min_cps) & (fit.separation >= min_separation) & ~is_calibrant & (fit.tied_to < 0)
+    tied = [None if main < 0 else (int(main), float(ratio)) for main, ratio in zip(fit.tied_to, fit.tied_ratio)]
+    for parent, satellites in enumerate(peak_list.isotope_peaks(isotope_threshold, tied=tied)):
         for mass, ratio in satellites:
             near = np.abs(masses - mass) < min_separation * fwhm
             near[parent] = False

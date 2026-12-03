@@ -115,3 +115,21 @@ def test_peak_list_leaves_out_isotope_peaks_that_are_listed():
     assert any(abs(mass - 184.931) < 0.001 for mass, _ in first)
     assert any(abs(mass - 183.938) < 0.001 for mass, _ in first)  # 13C peak of the listed 183, carried by 181
     assert second == [] and third == []
+
+
+def test_listed_isotope_peaks_are_tied_to_the_lightest_listed_peak_of_the_ion():
+    formulas = ["C3H5+", "[13C]C2H5+", "C6H4Cl3+", "C6H4Cl2[37Cl]+", "[54Fe]+", "[56Fe]+", "H3[18O]+"]
+    peaks = PeakList(tuple(sorted((Peak(f, f, ion_mass(f)) for f in formulas), key=lambda p: p.mass)))
+    names = peaks.names
+    tied = dict(zip(names, peaks.tied_isotopes(keep_free=[ion_mass("C6H4Cl2[37Cl]+")])))
+    main, ratio = tied["[13C]C2H5+"]
+    assert names[main] == "C3H5+" and ratio == pytest.approx(3 * 0.010816, rel=0.01)
+    assert tied["C6H4Cl2[37Cl]+"] is None  # kept free on request
+    assert tied["[56Fe]+"] is None  # more abundant than the lightest isotope: not tied to it
+    assert tied["H3[18O]+"] is None and tied["C3H5+"] is None
+    # A tied peak is no longer "listed on its own": its main peak carries it as an isotope peak.
+    plain = dict(zip(names, peaks.isotope_peaks()))
+    with_tied = dict(zip(names, peaks.isotope_peaks(tied=peaks.tied_isotopes())))
+    at_13c = ion_mass("[13C]C2H5+")
+    assert not any(abs(mass - at_13c) < 1e-4 for mass, _ in plain["C3H5+"])
+    assert any(abs(mass - at_13c) < 1e-4 for mass, _ in with_tied["C3H5+"])

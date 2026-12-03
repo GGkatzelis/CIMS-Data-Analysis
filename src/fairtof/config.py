@@ -19,7 +19,7 @@ _ALLOWED = {
     "peak_table": {"path", "mode", "extra_ions"},
     "calibration": {"ions", "model", "search_ppm", "block"},
     "peak_shape": {"ions"},
-    "fit": {"half_window", "isotope_threshold"},
+    "fit": {"half_window", "isotope_threshold", "tie_listed_isotopes"},
     "output": {"directory", "review", "report"},
 }
 
@@ -42,6 +42,7 @@ class Config:
     shape_ions: tuple
     half_window: float
     isotope_threshold: float
+    tie_listed_isotopes: bool
     output_directory: Path | None
     review: bool
     report: bool
@@ -112,6 +113,7 @@ def load_config(path):
         calibration_ions=calibration_ions, calibration_model=model,
         search_ppm=float(get("calibration", "search_ppm", 300.0)), block=block, shape_ions=shape_ions,
         half_window=float(get("fit", "half_window", 4.0)), isotope_threshold=float(get("fit", "isotope_threshold", 1e-4)),
+        tie_listed_isotopes=bool(get("fit", "tie_listed_isotopes", True)),
         output_directory=directory, review=bool(get("output", "review", True)),
         report=bool(get("output", "report", False)),
     )

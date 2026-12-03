@@ -98,7 +98,8 @@ def write_result(path, raw, fit, peak_list, config, checks=None):
                  standard_name="time", calendar="proleptic_gregorian")
         variable("cps", ("time", "peak"), fit.cps, "s-1", "ions per second in the main peak of each ion",
                  ancillary_variables="cps_uncertainty",
-                 comment="Isotope peaks are accounted for but not added in. Values are not forced to be positive.")
+                 comment="Isotope peaks are accounted for but not added in. A listed isotope peak that is tied (see peak_tied_to) "
+                         "is its main peak times the natural isotope ratio. Values are not forced to be positive.")
         variable("cps_uncertainty", ("time", "peak"), fit.sigma, "s-1", "uncertainty of cps from ion counting alone")
         _text_variable(data, "peak_name", "peak", peak_list.names, "name of the peak")
         _text_variable(data, "peak_formula", "peak", [p.formula for p in peak_list.peaks], "ion formula")
@@ -107,6 +108,8 @@ def write_result(path, raw, fit, peak_list, config, checks=None):
                  "distance to the nearest fitted peak in peak widths (FWHM)")
         variable("peak_uncertainty_inflation", ("peak",), fit.inflation, "1",
                  "factor by which neighbouring peaks enlarge the uncertainty")
+        _text_variable(data, "peak_tied_to", "peak", [peak_list.names[k] if k >= 0 else "" for k in fit.tied_to],
+                       "main peak this isotope peak is tied to at the natural isotope ratio; empty if fitted freely")
         if checks is not None:
             _text_variable(data, "peak_remarks", "peak", ["; ".join(c.remarks) for c in checks],
                            "doubts about the peak from the review of this file; empty if none")

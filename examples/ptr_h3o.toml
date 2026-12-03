@@ -10,8 +10,13 @@ reagent_ion = "H3O+"
 # A relative path is taken from the folder of this settings file.
 path = "peak_table.csv"
 mode = 1                      # rows whose "Evaluate" column has this value are fitted
-# Ions fitted in addition to the table, e.g. the isotope peaks of the reagent ions.
-extra_ions = ["H3[18O]+", "H5[18O]O+"]
+# Ions fitted in addition to the table: the isotope peaks of the reagent ions and other
+# strong ions that are always there. Even if they are of no interest themselves, their
+# tails and isotope peaks reach other peaks. Ions named here (and the calibration ions)
+# are always fitted freely, also if they are an isotope peak of another listed ion.
+# Do not list ions that the instrument blanks out (often H3O+ and H5O2+): there is no
+# peak to fit, and their isotope peaks would be tied to a wrong signal.
+extra_ions = ["H3[18O]+", "H5[18O]O+", "NH4+", "N2+", "N2H+", "NO+", "O2+"]
 
 [calibration]
 # Ions that are always present, strong, isolated and not saturated.
@@ -28,6 +33,7 @@ ions = ["H3[18O]+", "H5[18O]O+", "C2H5O2+", "C6H4Cl3+", "C6H4Cl2[37Cl]+", "C6H4C
 [fit]
 half_window = 4.0             # each peak is fitted over this many peak widths either side
 isotope_threshold = 1e-4      # isotope peaks down to this fraction of their main peak
+tie_listed_isotopes = true    # a table row that is an isotope peak of another row follows that row at the natural ratio
 
 [output]
 # directory = "results"       # default: next to each raw file

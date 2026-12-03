@@ -37,6 +37,16 @@ def load_peak_list(config):
     return table.with_ions(list(config.extra_ions) + list(config.calibration_ions))
 
 
+def tied_peaks(config, peak_list):
+    """Return which listed isotope peaks are tied to their main peak (see `PeakList.tied_isotopes`), or None.
+
+    Ions named in the settings (extra ions, calibration ions) are always fitted freely.
+    """
+    if not config.tie_listed_isotopes:
+        return None
+    return peak_list.tied_isotopes([ion_mass(ion) for ion in config.extra_ions + config.calibration_ions])
+
+
 def result_path(raw_path, config, output_directory=None):
     """Return where the result of ``raw_path`` is written."""
     raw_path = Path(raw_path)
@@ -53,11 +63,12 @@ def process_file(raw_path, config, output_directory=None, report=None):
     started = time.perf_counter()
     peak_list = load_peak_list(config)
     target = result_path(raw_path, config, output_directory)
+    tied = tied_peaks(config, peak_list)
     with TofDaqFile(raw_path) as raw:
         fit = fit_file(
             raw, peak_list.masses, [ion_mass(ion) for ion in config.calibration_ions],
             shape_masses=[ion_mass(ion) for ion in config.shape_ions],
-            isotope_peaks=peak_list.isotope_peaks(config.isotope_threshold),
+            isotope_peaks=peak_list.isotope_peaks(config.isotope_threshold, tied=tied), tied=tied,
             block=config.block, model=config.calibration_model, search_ppm=config.search_ppm,
             half_window=config.half_window)
         checks = peak_checks(fit, peak_list.names)

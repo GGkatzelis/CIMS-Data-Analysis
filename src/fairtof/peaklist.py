@@ -209,30 +209,65 @@ class PeakList:
                 peaks.append(Peak(formula, formula, mass))
         return PeakList(tuple(sorted(peaks, key=lambda p: p.mass)), tuple(notes), self.unused)
 
-    def isotope_peaks(self, threshold=1e-4, same_ppm=1.0):
+    def _families(self, same_ppm=1.0):
+        """Group the peaks that are the same ion with different isotopes.
+
+        Returns a dict from (composition, charge) to a list of (index, abundance,
+        isotopes) in order of mass; ``isotopes`` names the tabulated heavy isotopes. Peaks without a readable formula, or whose mass is not that
+        of their formula (see `read_peak_table`), belong to no family.
+        """
+        families = {}
+        for index, peak in enumerate(self.peaks):  # in order of mass
+            try:
+                if abs(ion_mass(peak.formula) / peak.mass - 1.0) * 1e6 > same_ppm:
+                    continue
+                totals, heavy, charge = _composition(peak.formula)
+            except ValueError:
+                continue
+            isotopes = tuple(sorted((element, tuple(counts)) for element, counts in heavy.items()))
+            families.setdefault((tuple(sorted(totals.items())), charge), []).append((index, _abundance(totals, heavy), isotopes))
+        return families
+
+    def tied_isotopes(self, keep_free=(), same_ppm=1.0):
+        """Say which listed peaks are isotope peaks of another listed peak and should be tied to it.
+
+        Returns one entry per peak: None for a peak that is fitted freely, or
+        (index of the main peak, ratio to it) for an isotope peak. The main peak is
+        the lightest listed peak of the same ion. A peak is left free if it is more
+        abundant than that main peak (the ratio would exceed 1), if it differs from
+        it in isotopes whose abundance is not tabulated (e.g. of iron), or if its m/z is
+        among ``keep_free`` (within ``same_ppm``): use that for ions which are
+        measured on purpose through an isotope, such as H3[18O]+ for a saturated
+        H3O+ signal, and for calibration ions.
+        """
+        keep_free = np.asarray(list(keep_free), dtype=float)
+        tied = [None] * len(self.peaks)
+        for members in self._families(same_ppm).values():
+            main, main_abundance, main_isotopes = members[0]
+            for index, abundance, isotopes in members[1:]:
+                kept = np.any(np.abs(keep_free / self.peaks[index].mass - 1.0) * 1e6 <= same_ppm)
+                if abundance <= main_abundance and isotopes != main_isotopes and not kept:
+                    tied[index] = (main, abundance / main_abundance)
+        return tied
+
+    def isotope_peaks(self, threshold=1e-4, same_ppm=1.0, tied=None):
         """Return, for each peak, its isotope peaks as a list of (m/z, ratio to the peak).
 
         Where several listed peaks are the same ion with different isotopes (e.g.
         C6H4Cl3+ and C6H4Cl2[37Cl]+), the lightest carries the isotope peaks of all
         and the others get none, so that nothing is counted twice. An isotope peak
         that is itself in the list (within ``same_ppm``) is left out, because it is
-        fitted there on its own. Peaks without a readable formula, or whose mass is
-        not that of their formula (see `read_peak_table`), get none.
+        fitted there on its own - unless ``tied`` (from `tied_isotopes`) says that
+        the listed peak is tied: then it is not fitted on its own and stays in.
+        Peaks without a readable formula, or whose mass is not that of their
+        formula (see `read_peak_table`), get none.
         """
-        listed = self.masses
-        result, lightest = [[] for _ in self.peaks], {}
-        for index, peak in enumerate(self.peaks):  # in order of mass
-            try:
-                if abs(ion_mass(peak.formula) / peak.mass - 1.0) * 1e6 > same_ppm:
-                    continue
-                totals, _, charge = _composition(peak.formula)
-            except ValueError:
-                continue
-            family = (tuple(sorted(totals.items())), charge)
-            if family in lightest:
-                continue
-            lightest[family] = index
-            result[index] = [(mass, ratio) for mass, ratio in isotope_peaks(peak.formula, threshold)
+        free = np.array([entry is None for entry in (tied or [None] * len(self.peaks))], dtype=bool)
+        listed = self.masses[free]
+        result = [[] for _ in self.peaks]
+        for members in self._families(same_ppm).values():
+            index = members[0][0]
+            result[index] = [(mass, ratio) for mass, ratio in isotope_peaks(self.peaks[index].formula, threshold)
                              if not np.any(np.abs(listed / mass - 1.0) * 1e6 <= same_ppm)]
         return result
 

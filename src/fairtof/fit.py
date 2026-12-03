@@ -218,6 +218,9 @@ class FileFit:
     calibrant_masses : m/z of the calibration ions (columns of ``calibration_residual_ppm``).
     block_start : index of the first spectrum of each block.
     baseline_masses, baseline_nodes : baseline per bin at fixed m/z, array (n_blocks, n_nodes).
+    tied_to, tied_ratio : for a listed isotope peak that was tied, the index of its main peak
+        and the ratio to it (-1 and nan for peaks fitted freely). Its cps are the main
+        peak's times the ratio; separation and inflation are those of the main peak.
     counts_to_cps, units_per_ion : copied from the raw file.
     """
 
@@ -239,10 +242,12 @@ class FileFit:
     block_start: np.ndarray
     baseline_masses: np.ndarray
     baseline_nodes: np.ndarray
+    tied_to: np.ndarray
+    tied_ratio: np.ndarray
 
 
 def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=None, block=10, model="power",
-             search_ppm=300.0, half_window=4.0, peak_shape=None):
+             search_ppm=300.0, half_window=4.0, peak_shape=None, tied=None):
     """Turn a raw file into ions per second for every peak at ``masses``.
 
     The file is processed in blocks of ``block`` spectra. For each block the mean
@@ -252,9 +257,19 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
     that are listed in ``shape_masses`` (default: all of them), unless a
     `peakshape.PeakShapeResult` is passed as ``peak_shape``. ``isotope_peaks`` lists
     the isotope peaks of each peak (see `PeakFitter`); pass
-    ``peak_list.isotope_peaks()`` to have them accounted for.
+    ``peak_list.isotope_peaks()`` to have them accounted for. ``tied`` (from
+    ``peak_list.tied_isotopes()``) names listed peaks that are isotope peaks of
+    another listed peak: they are not fitted on their own but follow their main
+    peak; ``isotope_peaks`` must then come from ``peak_list.isotope_peaks(tied=tied)``.
     """
-    masses = np.asarray(masses, dtype=float)
+    all_masses = np.asarray(masses, dtype=float)
+    tied = list(tied) if tied is not None else [None] * len(all_masses)
+    free = np.array([entry is None for entry in tied], dtype=bool)
+    if any(entry is not None and not free[entry[0]] for entry in tied):
+        raise ValueError("a tied peak must be tied to a peak that is fitted freely")
+    masses = all_masses[free]
+    if isotope_peaks is not None:
+        isotope_peaks = [satellites for satellites, is_free in zip(isotope_peaks, free) if is_free]
     calibrant_masses = np.asarray(calibrant_masses, dtype=float)
     if peak_shape is None:
         peak_shape = measure_peak_shape(raw, calibrant_masses, shape_masses, block, model, search_ppm)
@@ -291,7 +306,22 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
         for target, values in ((total, mean), (total_baseline, baseline), (total_model, fitter.model(areas.mean(axis=0)))):
             target += weight * np.interp(position, bins, values)
     n = raw.n_spectra
-    return FileFit(raw.time, masses, cps, sigma, np.median(separation, axis=0), np.median(inflation, axis=0),
+    separation, inflation = np.median(separation, axis=0), np.median(inflation, axis=0)
+    tied_to, tied_ratio = np.full(len(all_masses), -1), np.full(len(all_masses), np.nan)
+    if not free.all():  # put the tied peaks back in their places
+        def spread(values):
+            full = np.full(values.shape[:-1] + (len(all_masses),), np.nan)
+            full[..., free] = values
+            return full
+
+        cps, sigma, separation, inflation = spread(cps), spread(sigma), spread(separation), spread(inflation)
+        for index, entry in enumerate(tied):
+            if entry is not None:
+                main, ratio = entry
+                tied_to[index], tied_ratio[index] = main, ratio
+                cps[:, index], sigma[:, index] = ratio * cps[:, main], ratio * sigma[:, main]
+                separation[index], inflation[index] = separation[main], inflation[main]
+    return FileFit(raw.time, all_masses, cps, sigma, separation, inflation,
                    peak_shape, np.array(residual), total / n, total_baseline / n, total_model / n,
                    reference, raw.counts_to_cps, raw.units_per_ion, calibrant_masses, np.array(starts),
-                   np.asarray(node_masses), np.array(nodes))
+                   np.asarray(node_masses), np.array(nodes), tied_to, tied_ratio)

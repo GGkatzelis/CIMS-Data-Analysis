@@ -139,3 +139,17 @@ def test_isotope_peak_inside_the_group_of_its_main_peak_and_without_neighbours()
     assert tied.model(areas[0]).sum() == pytest.approx(7000.0, rel=0.01)
     with pytest.raises(ValueError, match="heavier"):
         PeakFitter([main], CAL, SHAPE, N, isotope_peaks=[[(99.0, 0.1)]])
+
+
+def test_fit_file_ties_a_listed_isotope_peak_to_its_main_peak():
+    # The last peak is declared an isotope peak (ratio 0.2) of the first: it is not fitted on its own.
+    raw = FakeRaw()
+    masses = [m for m, _ in FakeRaw.PEAKS]
+    tied = [None, None, None, (0, 0.2)]
+    satellites = [[(masses[3], 0.2)], [], [], []]
+    result = fit_file(raw, masses, [m for m, _ in FakeRaw.CALIBRANTS], model="sqrt", isotope_peaks=satellites, tied=tied)
+    assert result.cps.shape == (20, 4) and list(result.tied_to) == [-1, -1, -1, 0]
+    assert np.allclose(result.cps[:, 3], 0.2 * result.cps[:, 0]) and np.allclose(result.sigma[:, 3], 0.2 * result.sigma[:, 0])
+    assert result.cps[:, 1].mean() == pytest.approx(300.0 / 30.0, rel=0.05)  # the free peaks are as before
+    with pytest.raises(ValueError, match="fitted freely"):
+        fit_file(raw, masses, [m for m, _ in FakeRaw.CALIBRANTS], model="sqrt", tied=[None, None, (3, 0.5), (0, 0.2)])
