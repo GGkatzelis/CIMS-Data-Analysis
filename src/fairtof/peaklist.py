@@ -87,33 +87,69 @@ def ion_mass(formula):
     return sum(ISOTOPE_MASS[symbol] * count for symbol, count in atoms.items()) - charge * ELECTRON_MASS
 
 
-def isotope_peaks(formula, threshold=1e-4):
-    """Return the heavier isotope peaks of an ion as a list of (m/z, ratio to the main peak).
+def _element_of(symbol):
+    """Return (element, index among its heavier isotopes or None for the lightest) of an atom name."""
+    element = "H" if symbol == "D" else symbol.lstrip("0123456789")
+    for index, (name, _) in enumerate(HEAVY_ISOTOPES.get(element, [])):
+        if ISOTOPE_MASS[name] == ISOTOPE_MASS[symbol] and symbol != element:
+            return element, index
+    return element, None
 
-    The main peak is the one made of the lightest isotopes only, as the formula is
-    written. Every combination of heavier isotopes whose abundance relative to the
-    main peak is at least ``threshold`` is returned, in order of m/z. A formula that
-    names isotopes in brackets describes one such combination itself and gets none.
-    """
-    atoms, _ = parse_formula(formula)
-    if any(symbol[0].isdigit() or symbol == "D" for symbol in atoms):
-        return []
-    main = ion_mass(formula)
-    combined = [(0.0, 1.0)]  # (mass above the main peak, ratio to the main peak)
+
+def _composition(formula):
+    """Return ({element: atoms}, {element: [atoms of each heavier isotope]}, charge) of an ion formula."""
+    atoms, charge = parse_formula(formula)
+    totals, heavy = {}, {}
     for symbol, count in atoms.items():
-        heavy = [(ISOTOPE_MASS[name] - ISOTOPE_MASS[symbol], ratio) for name, ratio in HEAVY_ISOTOPES.get(symbol, [])]
-        element = [(0.0, 1.0, count)]  # (extra mass, ratio, atoms still light)
-        for extra, ratio in heavy:
+        element, index = _element_of(symbol)
+        totals[element] = totals.get(element, 0) + count
+        heavy.setdefault(element, [0] * len(HEAVY_ISOTOPES.get(element, [])))
+        if index is not None:
+            heavy[element][index] += count
+    return totals, heavy, charge
+
+
+def _abundance(totals, heavy):
+    """Abundance of one isotope combination relative to the all-light one."""
+    weight = 1.0
+    for element, counts in heavy.items():
+        light = totals[element]
+        for (_, ratio), k in zip(HEAVY_ISOTOPES.get(element, []), counts):
+            for i in range(k):
+                weight *= ratio * (light - i) / (i + 1)
+            light -= k
+    return weight
+
+
+def isotope_peaks(formula, threshold=1e-4):
+    """Return the heavier isotope peaks of an ion as a list of (m/z, ratio to the given ion).
+
+    Every combination of isotopes of the same elements that is heavier than the ion
+    as written and at least ``threshold`` times as abundant is returned, in order of
+    m/z. For "C6H4Cl3+" these are the peaks with 13C, 2H and 37Cl; for an ion
+    written with isotopes in brackets, such as "H3[18O]+", only what is heavier
+    still. Elements whose isotope abundances are not tabulated contribute nothing.
+    """
+    totals, heavy, charge = _composition(formula)
+    own_mass, own_weight = ion_mass(formula), _abundance(totals, heavy)
+    floor = threshold * own_weight
+    light_mass = sum(ISOTOPE_MASS[element] * count for element, count in totals.items()) - charge * ELECTRON_MASS
+    combined = [(0.0, 1.0)]  # (mass above the all-light ion, abundance relative to it)
+    for element, count in totals.items():
+        options = [(ISOTOPE_MASS[name] - ISOTOPE_MASS[element], ratio) for name, ratio in HEAVY_ISOTOPES.get(element, [])]
+        states = [(0.0, 1.0, count)]  # (extra mass, abundance, atoms still light)
+        for extra, ratio in options:
             grown = []
-            for mass, weight, light in element:
+            for mass, weight, light in states:
                 k, term = 0, weight
-                while term >= threshold and k <= light:
+                while k <= light and (term >= floor or k == 0):
                     grown.append((mass + k * extra, term, light - k))
                     term *= ratio * (light - k) / (k + 1)  # one more atom of this isotope
                     k += 1
-            element = grown
-        combined = [(m1 + m2, w1 * w2) for m1, w1 in combined for m2, w2, _ in element if w1 * w2 >= threshold]
-    return sorted((main + extra, ratio) for extra, ratio in combined if extra > 0.0)
+            states = grown
+        combined = [(m1 + m2, w1 * w2) for m1, w1 in combined for m2, w2, _ in states if w1 * w2 >= floor]
+    return sorted((light_mass + extra, weight / own_weight) for extra, weight in combined
+                  if light_mass + extra > own_mass + 1e-6)
 
 
 @dataclass(frozen=True)
@@ -135,10 +171,15 @@ class Peak:
 
 @dataclass(frozen=True)
 class PeakList:
-    """Peaks to fit, in order of m/z, with notes on anything unusual met while building the list."""
+    """Peaks to fit, in order of m/z, with notes on anything unusual met while building the list.
+
+    ``unused`` holds entries that exist in the source table but are switched off;
+    they are not fitted and serve as suggestions when signal is left unexplained.
+    """
 
     peaks: tuple
     notes: tuple = ()
+    unused: tuple = ()
 
     @property
     def names(self):
@@ -166,25 +207,33 @@ class PeakList:
                 notes.append(f"{formula} not added: same m/z as {twins[0]}")
             else:
                 peaks.append(Peak(formula, formula, mass))
-        return PeakList(tuple(sorted(peaks, key=lambda p: p.mass)), tuple(notes))
+        return PeakList(tuple(sorted(peaks, key=lambda p: p.mass)), tuple(notes), self.unused)
 
     def isotope_peaks(self, threshold=1e-4, same_ppm=1.0):
         """Return, for each peak, its isotope peaks as a list of (m/z, ratio to the peak).
 
-        Peaks without a readable formula, or whose mass is not that of their formula
-        (see `read_peak_table`), get none. An isotope peak that is itself in the list
-        (within ``same_ppm``) is left out, because it is fitted there on its own.
+        Where several listed peaks are the same ion with different isotopes (e.g.
+        C6H4Cl3+ and C6H4Cl2[37Cl]+), the lightest carries the isotope peaks of all
+        and the others get none, so that nothing is counted twice. An isotope peak
+        that is itself in the list (within ``same_ppm``) is left out, because it is
+        fitted there on its own. Peaks without a readable formula, or whose mass is
+        not that of their formula (see `read_peak_table`), get none.
         """
         listed = self.masses
-        result = []
-        for peak in self.peaks:
+        result, lightest = [[] for _ in self.peaks], {}
+        for index, peak in enumerate(self.peaks):  # in order of mass
             try:
-                trusted = abs(ion_mass(peak.formula) / peak.mass - 1.0) * 1e6 <= same_ppm
-                satellites = isotope_peaks(peak.formula, threshold) if trusted else []
+                if abs(ion_mass(peak.formula) / peak.mass - 1.0) * 1e6 > same_ppm:
+                    continue
+                totals, _, charge = _composition(peak.formula)
             except ValueError:
-                satellites = []
-            result.append([(mass, ratio) for mass, ratio in satellites
-                           if not np.any(np.abs(listed / mass - 1.0) * 1e6 <= same_ppm)])
+                continue
+            family = (tuple(sorted(totals.items())), charge)
+            if family in lightest:
+                continue
+            lightest[family] = index
+            result[index] = [(mass, ratio) for mass, ratio in isotope_peaks(peak.formula, threshold)
+                             if not np.any(np.abs(listed / mass - 1.0) * 1e6 <= same_ppm)]
         return result
 
 
@@ -212,7 +261,7 @@ def read_peak_table(path, mode=1, tolerance_ppm=50.0):
     if missing:
         raise ValueError(f"{path}: missing columns {sorted(missing)}")
 
-    peaks, notes, seen = [], [], {}
+    peaks, unused, notes, seen = [], [], [], {}
     for number, row in enumerate(rows[header_at + 1 :], start=header_at + 2):
         if not any(row):
             continue
@@ -223,9 +272,13 @@ def read_peak_table(path, mode=1, tolerance_ppm=50.0):
         except ValueError:
             notes.append(f"line {number} skipped: Evaluate or m_peak is not a number")
             continue
-        if not use:
-            continue
         name, formula = columns["Compound"], columns["Formula"]
+        if not use:
+            try:
+                unused.append(Peak(name, formula, ion_mass(formula), columns))
+            except ValueError:
+                unused.append(Peak(name, formula, table_mass, columns))
+            continue
         try:
             mass = ion_mass(formula)
         except ValueError as problem:
@@ -248,4 +301,38 @@ def read_peak_table(path, mode=1, tolerance_ppm=50.0):
     for first, second in zip(peaks, peaks[1:]):
         if abs(second.mass / first.mass - 1.0) * 1e6 <= 1.0:
             notes.append(f"{first.name} and {second.name} have the same m/z and cannot be fitted separately")
-    return PeakList(tuple(peaks), tuple(notes))
+    return PeakList(tuple(peaks), tuple(notes), tuple(sorted(unused, key=lambda p: p.mass)))
+
+
+def candidate_formulas(mass, tolerance_ppm, max_n=2, max_o=8, radicals=False):
+    """Return ion formulas CcHhNnOo+ whose m/z lies within ``tolerance_ppm`` of ``mass``.
+
+    The result is a list of (formula, m/z, deviation in ppm), closest first. Only
+    cations are generated. By default they are closed-shell ions (such as protonated
+    molecules); ``radicals=True`` also returns radical cations such as C6H6+. The
+    number of hydrogen atoms is limited to what the other atoms can bind.
+
+    At the mass accuracy of an unexplained shoulder several formulas usually fit;
+    the list narrows the choice, it does not make it.
+    """
+    h_mass, c_mass, n_mass, o_mass = (ISOTOPE_MASS[s] for s in "HCNO")
+    target = mass + ELECTRON_MASS
+    window = mass * tolerance_ppm * 1e-6
+    found = []
+    for n in range(max_n + 1):
+        for o in range(max_o + 1):
+            rest = target - n * n_mass - o * o_mass
+            if rest < -window:
+                break
+            for c in range(int((rest + window) / c_mass) + 1):
+                h = round((rest - c * c_mass) / h_mass)
+                if h < 0 or h > 2 * c + n + 3:
+                    continue
+                if not radicals and (h + n) % 2 == 0:
+                    continue
+                exact = c * c_mass + h * h_mass + n * n_mass + o * o_mass - ELECTRON_MASS
+                if abs(exact - mass) <= window and c + h + n + o > 0:
+                    parts = [(s, k) for s, k in (("C", c), ("H", h), ("N", n), ("O", o)) if k]
+                    formula = "".join(s if k == 1 else f"{s}{k}" for s, k in parts) + "+"
+                    found.append((formula, exact, (exact / mass - 1.0) * 1e6))
+    return sorted(found, key=lambda item: abs(item[2]))

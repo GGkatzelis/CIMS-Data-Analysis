@@ -57,6 +57,8 @@ class PeakFitter:
         told apart well and their uncertainties are large.
     inside : False for peaks whose window is not completely on the bin axis; their
         areas are returned as nan.
+    inflation : how much larger the uncertainty of each area is than it would be
+        if the peak had no neighbours (1 for an isolated peak).
     """
 
     def __init__(self, masses, calibration, peak_shape, n_samples, half_window=4.0, isotope_peaks=None):
@@ -133,8 +135,10 @@ class PeakFitter:
                             other = self._groups[index]
                             c, d = max(a, other["first"]), min(b, other["last"])
                             other["tied"].append((k, c - other["first"], values[c - lo : d - lo]))
+        self.inflation = np.full(len(self.masses), np.nan)
         for group in self._groups:
             group["solve"] = np.linalg.pinv(group["design"], rcond=1e-8)
+            self.inflation[group["members"]] = np.sqrt((group["solve"] ** 2).sum(axis=1) * (group["design"] ** 2).sum(axis=0))
             # How much of each tied piece the group's peaks would otherwise pick up.
             group["leak"] = [(k, group["solve"][:, at : at + len(v)] @ v) for k, at, v in group["tied"]]
 
@@ -203,8 +207,14 @@ class FileFit:
     cps : ions per second, array (n_spectra, n_peaks).
     sigma : counting uncertainty of ``cps``.
     separation : distance of each peak to its nearest neighbour in FWHM (median over the file).
+    inflation : factor by which neighbours enlarge the uncertainty of each peak (median over the file).
     peak_shape : the `peakshape.PeakShapeResult` used.
     calibration_residual_ppm : residuals of the calibrant ions, array (n_blocks, n_calibrants).
+    mean_spectrum, mean_baseline, mean_model : file averages per bin of the data, the
+        baseline and the fitted peaks (isotope peaks included), for `diagnostics`.
+        The bin axis drifts a little during a file, which blurs them slightly.
+    calibration : the `masscal.Calibration` of the middle block, to read those averages against m/z.
+    counts_to_cps, units_per_ion : copied from the raw file.
     """
 
     time: np.ndarray
@@ -212,8 +222,15 @@ class FileFit:
     cps: np.ndarray
     sigma: np.ndarray
     separation: np.ndarray
+    inflation: np.ndarray
     peak_shape: object
     calibration_residual_ppm: np.ndarray
+    mean_spectrum: np.ndarray
+    mean_baseline: np.ndarray
+    mean_model: np.ndarray
+    calibration: Calibration
+    counts_to_cps: float
+    units_per_ion: float
 
 
 def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=None, block=10, model="power",
@@ -236,7 +253,8 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
     first_guess = Calibration(*raw.instrument_calibration())
     cps = np.full((raw.n_spectra, len(masses)), np.nan)
     sigma = np.full_like(cps, np.nan)
-    separation, residual = [], []
+    separation, inflation, residual, calibrations = [], [], [], []
+    total, total_baseline, total_model = (np.zeros(raw.n_samples) for _ in range(3))
     for start in range(0, raw.n_spectra, block):
         stop = min(start + block, raw.n_spectra)
         spectra = raw.spectra(start, stop).astype(float)
@@ -248,5 +266,13 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
         cps[start:stop] = areas * raw.counts_to_cps
         sigma[start:stop] = area_sigma * raw.counts_to_cps
         separation.append(fitter.separation)
+        inflation.append(fitter.inflation)
         residual.append(calibrated.residual_ppm)
-    return FileFit(raw.time, masses, cps, sigma, np.median(separation, axis=0), peak_shape, np.array(residual))
+        calibrations.append(calibrated.calibration)
+        total += spectra.sum(axis=0)
+        total_baseline += baseline * len(spectra)
+        total_model += fitter.model(areas.mean(axis=0)) * len(spectra)
+    n = raw.n_spectra
+    return FileFit(raw.time, masses, cps, sigma, np.median(separation, axis=0), np.median(inflation, axis=0),
+                   peak_shape, np.array(residual), total / n, total_baseline / n, total_model / n,
+                   calibrations[len(calibrations) // 2], raw.counts_to_cps, raw.units_per_ion)

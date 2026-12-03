@@ -1,0 +1,80 @@
+import numpy as np
+import pytest
+
+from fairtof.diagnostics import peak_checks, unexplained_signal
+from fairtof.fit import fit_file
+from fairtof.masscal import Calibration
+from fairtof.peaklist import Peak, PeakList, candidate_formulas, ion_mass
+from fairtof.synthetic import synthetic_spectrum
+
+N = 320_000
+CAL = Calibration(16854.0, 2935.0)
+FWHM_100 = 100.0 / 2200.0
+CALIBRANTS = [(21.022086, 2e5), (39.032651, 8e4), (59.049141, 5e4), (180.937310, 2e4), (182.934360, 2e4)]
+ACETALDEHYDE = ion_mass("C2H5O+")
+UNLISTED = ion_mass("C4H9O+")  # 73.065, present in the data but not in the peak list
+PRESENT = [(ACETALDEHYDE, 3000.0), (100.0, 600.0), (UNLISTED, 400.0), (137.1325, 100.0)]
+LISTED = PeakList(
+    (Peak("acetaldehyde", "C2H5O+", ACETALDEHYDE), Peak("at 100", "", 100.0),
+     Peak("twin of 100", "", 100.0 + 0.3 * FWHM_100), Peak("absent", "", 120.0), Peak("monoterpenes", "", 137.1325)),
+    unused=(Peak("butanone, switched off", "C4H9O+", UNLISTED),))
+LISTED = PeakList(tuple(sorted(LISTED.peaks + tuple(Peak(f"calibrant {m:.0f}", "", m) for m, _ in CALIBRANTS),
+                               key=lambda p: p.mass)), unused=LISTED.unused)
+
+
+class FakeRaw:
+    n_samples, counts_to_cps, units_per_ion = N, 1.0 / 30.0, 1.0
+
+    def __init__(self, n_spectra=20):
+        self.n_spectra = n_spectra
+        self.time = np.datetime64("2023-01-01T00:00") + np.arange(n_spectra) * np.timedelta64(30, "s")
+        self._expected = synthetic_spectrum(N, CAL.p1, CAL.p2, CALIBRANTS + PRESENT, 2200.0, baseline=0.08)
+
+    def instrument_calibration(self):
+        return CAL.p1, CAL.p2
+
+    def spectra(self, start, stop):
+        return np.array([np.random.default_rng(i).poisson(self._expected).astype(float) for i in range(start, stop)])
+
+
+@pytest.fixture(scope="module")
+def fit():
+    return fit_file(FakeRaw(), LISTED.masses, [m for m, _ in CALIBRANTS], model="sqrt")
+
+
+def test_unlisted_peak_is_reported_with_its_likely_identity(fit):
+    report = unexplained_signal(fit, LISTED)
+    assert len(report) == 1
+    found = report[0]
+    assert found.mass == pytest.approx(UNLISTED, abs=0.2 * 73.0 / 2200.0)
+    assert found.cps == pytest.approx(400.0 / 30.0, rel=0.1)
+    assert found.switched_off == ("butanone, switched off",)
+    assert "C4H9O+" in [formula for formula, _, _ in found.formulas]
+    assert found.nearest == "calibrant 59" and found.distance_fwhm > 100
+
+
+def test_nothing_is_reported_when_the_list_is_complete():
+    complete = PeakList(tuple(sorted(LISTED.peaks + (Peak("butanone", "C4H9O+", UNLISTED),), key=lambda p: p.mass)))
+    result = fit_file(FakeRaw(), complete.masses, [m for m, _ in CALIBRANTS], model="sqrt")
+    assert unexplained_signal(result, complete) == []
+
+
+def test_peak_checks_mark_absent_and_inseparable_peaks(fit):
+    checks = {check.name: check for check in peak_checks(fit, LISTED.names)}
+    assert checks["acetaldehyde"].remarks == () and checks["monoterpenes"].remarks == ()
+    assert checks["absent"].remarks == ("not detected",)
+    assert "not separable from at 100" in checks["twin of 100"].remarks
+    assert "not separable from twin of 100" in checks["at 100"].remarks
+    assert checks["twin of 100"].inflation > 2 and checks["acetaldehyde"].inflation == pytest.approx(1.0, abs=0.01)
+    assert checks["at 100"].correlation < -0.5  # one signal split in two: the parts mirror each other
+    assert checks["acetaldehyde"].mean_cps == pytest.approx(100.0, rel=0.02)
+
+
+def test_candidate_formulas():
+    names = [formula for formula, _, _ in candidate_formulas(59.0491, 20.0)]
+    assert names[0] == "C3H7O+"
+    assert candidate_formulas(47.024, 30.0)[0][0] == "H3N2O+"
+    assert "C6H6+" not in [f for f, _, _ in candidate_formulas(78.0464, 10.0)]
+    assert "C6H6+" in [f for f, _, _ in candidate_formulas(78.0464, 10.0, radicals=True)]
+    for formula, mass, ppm in candidate_formulas(137.13, 100.0):
+        assert mass == pytest.approx(ion_mass(formula), abs=1e-9) and abs(ppm) <= 100.0

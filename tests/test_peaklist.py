@@ -95,7 +95,12 @@ def test_isotope_peaks_small_ions_and_threshold():
     assert [round(m, 4) for m, _ in acetaldehyde] == [46.0368, 47.0377]  # 13C and 18O
     assert acetaldehyde[0][1] == pytest.approx(2 * 0.0107 / 0.9893, rel=1e-6)
     assert len(isotope_peaks("C2H5O+", threshold=1e-4)) > 2  # now also 2H and 17O
-    assert isotope_peaks("H3[18O]+") == [] and isotope_peaks("I-") == []
+    assert isotope_peaks("I-") == []
+    assert isotope_peaks("C6H4[35Cl]3+", 1e-3) == isotope_peaks("C6H4Cl3+", 1e-3)  # lightest isotope written out
+    labelled = dict((round(m, 3), r) for m, r in isotope_peaks("C6H4Cl2[37Cl]+", 1e-3))
+    assert labelled[184.931] == pytest.approx(0.2424 / 0.7576, rel=1e-6)  # ratio of two 37Cl to one
+    assert labelled[183.938] == pytest.approx(6 * 0.0107 / 0.9893, rel=1e-6) and min(labelled) > 182.94
+    assert [round(m, 3) for m, _ in isotope_peaks("H3[18O]+", 1e-4)] == [22.028]  # one 2H more
     total = 1.0 + sum(ratio for _, ratio in isotope_peaks("C10H17+", threshold=1e-9))
     assert 1.0 / total == pytest.approx(0.9893**10 * 0.999885**17, rel=1e-6)  # share of the main peak
 
@@ -108,4 +113,5 @@ def test_peak_list_leaves_out_isotope_peaks_that_are_listed():
     assert fourth == []
     assert not any(abs(mass - 182.934) < 0.001 for mass, _ in first)
     assert any(abs(mass - 184.931) < 0.001 for mass, _ in first)
+    assert any(abs(mass - 183.938) < 0.001 for mass, _ in first)  # 13C peak of the listed 183, carried by 181
     assert second == [] and third == []

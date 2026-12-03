@@ -1,0 +1,188 @@
+"""Checks of a fitted file against its peak list.
+
+Two questions are answered from the result of `fit.fit_file`:
+
+`unexplained_signal` : where is signal left over after the fit, i.e. where is a peak
+    missing from the list, and which ion could it be?
+`peak_checks` : which listed peaks are doubtful, because they are never detected,
+    come out negative, cannot be told apart from a neighbour, or merely follow a
+    stronger neighbour?
+
+Both give hints for a person revising the peak list. Nothing here changes the fit.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from fairtof.peaklist import candidate_formulas
+
+
+@dataclass(frozen=True)
+class Unexplained:
+    """Signal the fit left over.
+
+    mass : m/z of the leftover peak (uncertain by a fraction of the peak width).
+    cps, sigma : its size as a file average and the counting uncertainty of that.
+    nearest, distance_fwhm : name of the nearest fitted peak and how far away it is.
+    switched_off : names of table entries that are switched off and lie at this mass.
+    isotope_of : fitted peaks that have an isotope peak here (already accounted for
+        with the natural ratio; left-over signal means the ratio did not hold).
+    formulas : candidate ion formulas as (formula, m/z, deviation in ppm), closest first.
+    """
+
+    mass: float
+    cps: float
+    sigma: float
+    nearest: str
+    distance_fwhm: float
+    switched_off: tuple
+    isotope_of: tuple
+    formulas: tuple
+
+
+def unexplained_signal(fit, peak_list=None, min_significance=5.0, min_fraction=0.1, min_cps=0.0,
+                       tolerance_fwhm=0.2, max_formulas=3):
+    """Return the peaks left over in the file-average residual, largest first.
+
+    The residual (data minus baseline minus fitted peaks) is searched with a peak of
+    the local shape and width. A place is reported if a peak there would be at least
+    ``min_significance`` times its counting uncertainty, at least ``min_cps``, and
+    at least ``min_fraction`` of the fitted signal within 1.5 FWHM. The last
+    condition keeps the small mismatch between real and modelled peak shape, which
+    scales with the peak, out of the report.
+
+    ``peak_list`` is the `peaklist.PeakList` that was fitted; with it the report names
+    the nearest peak and switched-off table entries or isotope peaks at the place.
+    Candidate formulas are those within ``tolerance_fwhm`` peak widths.
+    """
+    model_shape, cal = fit.peak_shape.model, fit.calibration
+    n_bins = len(fit.mean_spectrum)
+    residual = fit.mean_spectrum - fit.mean_baseline - fit.mean_model
+    variance = np.clip(fit.mean_model + fit.mean_baseline, 0.0, None) * fit.units_per_ion / len(fit.time)
+    fitted = np.concatenate(([0.0], np.cumsum(fit.mean_model)))
+
+    # Walk along the mass axis in steps of a quarter peak width.
+    low_mass = max(float(cal.mass(1.0)) if np.isfinite(cal.mass(1.0)) else 1.0, 10.0)
+    high_mass = float(cal.mass(n_bins - 2))
+    found = []
+    mass = low_mass
+    while mass < high_mass:
+        width = mass / float(model_shape.resolution(mass))
+        position = float(cal.bin(mass))
+        fwhm = float(cal.bin(mass + width / 2.0) - cal.bin(mass - width / 2.0))
+        first, last = int(position - 3.0 * fwhm), int(position + 3.0 * fwhm) + 2
+        if first >= 0 and last <= n_bins:
+            shape = model_shape.shape(round(mass))  # the shape changes slowly with mass
+            unit = shape((np.arange(first, last) - position) / fwhm) / (fwhm * shape.area_per_height)
+            norm = unit @ unit
+            area = (residual[first:last] @ unit) / norm
+            sigma = np.sqrt(variance[first:last] @ unit**2) / norm
+            a, b = max(int(position - 1.5 * fwhm), 0), min(int(position + 1.5 * fwhm) + 1, n_bins)
+            found.append((mass, area, sigma, fitted[b] - fitted[a], width))
+        mass += 0.25 * width
+    if not found:
+        return []
+    mass, area, sigma, nearby, width = np.array(found).T
+    significance = area / np.maximum(sigma, 1e-12)
+    keep = (significance >= min_significance) & (area >= min_fraction * nearby) & (area * fit.counts_to_cps >= min_cps)
+    # A leftover peak also raises the search result on its flanks; only the place
+    # where the result is highest within one peak width (four steps) either way counts.
+    padded = np.pad(area, 4, constant_values=-np.inf)
+    keep &= area >= np.max([padded[shift : shift + len(area)] for shift in range(9)], axis=0)
+
+    # Take the most significant place first and nothing else within 1.5 peak widths of it.
+    chosen = []
+    for i in np.argsort(-significance):
+        if keep[i] and all(abs(mass[i] - mass[j]) > 1.5 * width[i] for j in chosen):
+            chosen.append(i)
+
+    listed = np.asarray(fit.masses)
+    names = peak_list.names if peak_list is not None else [f"{m:.4f}" for m in listed]
+    isotopes = peak_list.isotope_peaks() if peak_list is not None else []
+    report = []
+    for i in chosen:
+        k = int(np.argmin(np.abs(listed - mass[i])))
+        tolerance = tolerance_fwhm * width[i]
+        off = tuple(p.name for p in (peak_list.unused if peak_list is not None else ())
+                    if abs(p.mass - mass[i]) <= 2.0 * tolerance)
+        parents = tuple(names[j] for j, satellites in enumerate(isotopes)
+                        if any(abs(m - mass[i]) <= 2.0 * tolerance and ratio >= 0.001 for m, ratio in satellites))
+        formulas = tuple(candidate_formulas(mass[i], tolerance / mass[i] * 1e6)[:max_formulas])
+        report.append(Unexplained(float(mass[i]), float(area[i] * fit.counts_to_cps), float(sigma[i] * fit.counts_to_cps),
+                                  names[k], float(abs(listed[k] - mass[i]) / width[i]), off, parents, formulas))
+    return sorted(report, key=lambda item: -item.cps)
+
+
+@dataclass(frozen=True)
+class PeakCheck:
+    """Findings for one fitted peak.
+
+    mean_cps, mean_sigma : file average and its counting uncertainty.
+    separation, inflation : distance to the nearest fitted peak in FWHM, and the
+        factor by which neighbours enlarge this peak's uncertainty.
+    neighbour : name of the nearest fitted peak ("" if none within 3 FWHM).
+    correlation : correlation in time between this peak and that neighbour.
+    remarks : what looks doubtful; empty if nothing does.
+    """
+
+    name: str
+    mass: float
+    mean_cps: float
+    mean_sigma: float
+    separation: float
+    inflation: float
+    neighbour: str
+    correlation: float
+    remarks: tuple
+
+
+def peak_checks(fit, names=None, detection=3.0, max_inflation=2.0, follow_correlation=0.9, follow_fwhm=1.5):
+    """Return a `PeakCheck` for every fitted peak.
+
+    Remarks are made when a peak
+    - is "not detected": its file average is within ``detection`` uncertainties of zero;
+    - is "negative": its file average is below zero by more than that, which points
+      to a wrong mass, a peak shape problem or an over-fitted neighbourhood;
+    - is "not separable from <neighbour>": neighbours enlarge its uncertainty by
+      more than ``max_inflation``; only the sum with the neighbour is well known;
+    - "follows <neighbour>": it is the weaker of two peaks closer than
+      ``follow_fwhm`` whose time series correlate above ``follow_correlation``
+      (or mirror each other below minus that). The two may be one signal split in
+      two. Compounds that really vary together look the same, so this is a prompt
+      to look, not a verdict.
+    """
+    masses = np.asarray(fit.masses)
+    names = list(names) if names is not None else [f"{m:.4f}" for m in masses]
+    n = np.sum(np.isfinite(fit.cps), axis=0)
+    mean = np.nanmean(fit.cps, axis=0)
+    mean_sigma = np.sqrt(np.nansum(fit.sigma**2, axis=0)) / np.maximum(n, 1)
+    width = masses / fit.peak_shape.model.resolution(masses)
+    checks = []
+    for k, mass in enumerate(masses):
+        others = np.abs(masses - mass)
+        others[k] = np.inf
+        j = int(np.argmin(others)) if len(masses) > 1 else k
+        near = j != k and others[j] <= 3.0 * width[k]
+        correlation = np.nan
+        if near:
+            ok = np.isfinite(fit.cps[:, k]) & np.isfinite(fit.cps[:, j])
+            if ok.sum() > 2 and np.std(fit.cps[ok, k]) > 0 and np.std(fit.cps[ok, j]) > 0:
+                correlation = float(np.corrcoef(fit.cps[ok, k], fit.cps[ok, j])[0, 1])
+        remarks = []
+        if not np.isfinite(mean[k]):
+            remarks.append("not fitted (outside the recorded mass range)")
+        elif mean[k] < -detection * mean_sigma[k]:
+            remarks.append("negative")
+        elif mean[k] < detection * mean_sigma[k]:
+            remarks.append("not detected")
+        if near and fit.inflation[k] > max_inflation:
+            remarks.append(f"not separable from {names[j]}")
+        if (near and others[j] <= follow_fwhm * width[k] and abs(correlation) >= follow_correlation
+                and abs(mean[k]) < abs(mean[j])):
+            remarks.append(f"{'follows' if correlation > 0 else 'mirrors'} {names[j]}")
+        checks.append(PeakCheck(names[k], float(mass), float(mean[k]), float(mean_sigma[k]), float(fit.separation[k]),
+                                float(fit.inflation[k]), names[j] if near else "", correlation, tuple(remarks)))
+    return checks
