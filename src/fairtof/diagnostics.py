@@ -44,7 +44,7 @@ class Unexplained:
 
 
 def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0.1, min_cps=0.0,
-                       tolerance_fwhm=0.2, max_formulas=3, extra_elements=None, blanked=()):
+                       tolerance_fwhm=0.2, max_formulas=3, extra_elements=None, blanked=(), min_wing_fraction=3e-4):
     """Return the peaks left over in the file-average residual, largest first.
 
     The residual (data minus baseline minus fitted peaks) is searched with a peak of
@@ -52,7 +52,10 @@ def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0
     ``min_significance`` times its counting uncertainty, at least ``min_cps``, and
     at least ``min_fraction`` of the fitted signal within 1.5 FWHM. The last
     condition keeps the small mismatch between real and modelled peak shape, which
-    scales with the peak, out of the report. The significance asked for is high
+    scales with the peak, out of the report. For the same reason a place must hold
+    at least ``min_wing_fraction`` of the largest fitted peak within 5 FWHM: that far
+    the measured peak shape reaches, and its wings are known no better than that.
+    The significance asked for is high
     because tens of thousands of places are tried and counts are few between peaks.
 
     ``peak_list`` is the `peaklist.PeakList` that was fitted; with it the report names
@@ -85,15 +88,25 @@ def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0
             area = (residual[first:last] @ unit) / norm
             sigma = np.sqrt(variance[first:last] @ unit**2) / norm
             a, b = max(int(position - 1.5 * fwhm), 0), min(int(position + 1.5 * fwhm) + 1, n_bins)
-            found.append((mass, area, sigma, fitted[b] - fitted[a], width))
+            # the uncertainty of the leftover itself: its own ions count too (sigma is the scatter if nothing were there)
+            own = np.sqrt((variance[first:last] + max(area, 0.0) * unit * fit.units_per_ion / len(fit.time)) @ unit**2) / norm
+            found.append((mass, area, sigma, fitted[b] - fitted[a], width, own))
         mass += 0.25 * width
     if not found:
         return []
-    mass, area, sigma, nearby, width = np.array(found).T
+    mass, area, sigma, nearby, width, own_sigma = np.array(found).T
     significance = area / np.maximum(sigma, 1e-12)
     keep = (significance >= min_significance) & (area >= min_fraction * nearby) & (area * fit.counts_to_cps >= min_cps)
     for low, high in blanked:
         keep &= (mass < low) | (mass > high)
+    wing = np.zeros(len(mass))  # the largest fitted peak within reach of each place, in the units of area
+    with np.errstate(invalid="ignore"):
+        peak_areas = np.nanmean(fit.cps, axis=0) / fit.counts_to_cps
+    for peak_mass, peak_area in zip(fit.masses, peak_areas):
+        if np.isfinite(peak_area) and peak_area > 0:
+            near = np.abs(mass - peak_mass) <= 5.0 * width
+            wing[near] = np.maximum(wing[near], peak_area)
+    keep &= area >= min_wing_fraction * wing
     # A leftover peak also raises the search result on its flanks; only the place
     # where the result is highest within one peak width (four steps) either way counts.
     padded = np.pad(area, 4, constant_values=-np.inf)
@@ -117,7 +130,7 @@ def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0
         parents = tuple(names[j] for j, satellites in enumerate(isotopes)
                         if any(abs(m - mass[i]) <= 2.0 * tolerance and ratio >= 0.001 for m, ratio in satellites))
         formulas = tuple(candidate_formulas(mass[i], tolerance / mass[i] * 1e6, extra=extra_elements)[:max_formulas])
-        report.append(Unexplained(float(mass[i]), float(area[i] * fit.counts_to_cps), float(sigma[i] * fit.counts_to_cps),
+        report.append(Unexplained(float(mass[i]), float(area[i] * fit.counts_to_cps), float(own_sigma[i] * fit.counts_to_cps),
                                   names[k], float(abs(listed[k] - mass[i]) / width[i]), off, parents, formulas))
     return sorted(report, key=lambda item: -item.cps)
 

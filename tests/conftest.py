@@ -43,3 +43,48 @@ def write_raw_file():
         return path
 
     return write
+
+
+RESULT_TABLE = """Evaluate;Compound;Formula;m_peak;m_min;m_max;Prim_Ion;Fit_curve;Eval_Type;sensitivity;rate constant;Remarks
+1;Methanol_33;CH5O+;33.033491;0;0;1;M;N;1;1;none
+1;Acetaldehyde_45;C2H5O+;45.033491;0;0;1;M;N;1;1;none
+1;Acetone_59;C3H7O+;59.049141;0;0;1;M;N;1;1;none
+1;Benzene_79;C6H7+;79.054227;0;0;1;M;N;1;1;none
+1;Toluene_93;C7H9+;93.069877;0;0;1;M;N;1;1;none
+1;Toluene_13C_94;[13C]C6H9+;94.073232;0;0;1;M;N;1;1;none
+1;Cresol_109;C7H9O+;109.064791;0;0;1;M;N;1;1;none
+1;C8H13_109;C8H13+;109.101177;0;0;1;M;N;1;1;none
+1;Absent_121;C8H9O+;121.064791;0;0;1;M;N;1;1;none
+0;Butanone_73;C4H9O+;73.064791;0;0;1;M;N;1;1;none
+"""
+RESULT_SETTINGS = """
+[instrument]
+name = "test instrument"
+[peak_table]
+path = "table.csv"
+extra_ions = ["NO+"]
+[calibration]
+ions = ["H3[18O]+", "H5[18O]O+", "C6H4Cl3+", "C6H4Cl2[37Cl]+"]
+model = "sqrt"
+block = 5
+"""
+RESULT_IONS = {  # formula: ions per spectrum
+    "H3[18O]+": 60000, "NO+": 30000, "CH5O+": 8000, "H5[18O]O+": 40000, "C2H5O+": 5000, "C3H7O+": 20000,
+    "C4H9O+": 1500, "C6H7+": 3000, "C7H9+": 12000, "[13C]C6H9+": 12000 * 7 * 0.0108157, "C7H9O+": 2500,
+    "C8H13+": 900, "C6H4Cl3+": 30000, "C6H4Cl2[37Cl]+": 28700,
+}
+
+
+@pytest.fixture(scope="session")
+def result_file(tmp_path_factory, write_raw_file):
+    """A processed file of 15 synthetic spectra: the path of its result file (see RESULT_IONS for what is in it)."""
+    from fairtof.config import load_config
+    from fairtof.peaklist import ion_mass
+    from fairtof.process import process_file
+
+    folder = tmp_path_factory.mktemp("result")
+    (folder / "table.csv").write_text(RESULT_TABLE, encoding="latin1")
+    (folder / "settings.toml").write_text(RESULT_SETTINGS, encoding="utf-8")
+    raw = write_raw_file(folder / "2024.01.01-00h00m00s.h5", [(ion_mass(ion), float(n)) for ion, n in RESULT_IONS.items()],
+                         writes=3, seed=5)
+    return process_file(raw, load_config(folder / "settings.toml"), folder / "out").result
