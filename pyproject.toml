@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fairtof"
+version = "0.0.1"
+description = "FAIR processing of CIMS / PTR-ToF-MS data: raw spectra to counts per second per formula"
+readme = "README.md"
+requires-python = ">=3.11"
+# License: to be decided (see docs/PROJECT_NOTES.md); do not publish before it is set.
+dependencies = ["numpy>=1.26", "scipy>=1.11", "h5py>=3.9"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
