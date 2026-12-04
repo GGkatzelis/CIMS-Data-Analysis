@@ -17,6 +17,7 @@ from fairtof.export import write_evaluation, write_peak_checks, write_result, wr
 from fairtof.fit import fit_file
 from fairtof.history import compare, history_path, read_history, summary, update_history
 from fairtof.io import TofDaqFile
+from fairtof.library import read_library
 from fairtof.masscal import select_calibrants
 from fairtof.peaklist import PeakList, ion_mass, read_peak_table
 
@@ -123,8 +124,9 @@ def process_file(raw_path, config, output_directory=None, report=None):
             half_window=config.half_window, reject_ppm=reject_ppm)
         checks = peak_checks(fit, peak_list.names)
         evaluation = evaluate(fit, peak_list, isotope_threshold=config.isotope_threshold, blanked=config.blanked)
-        unexplained = (unexplained_signal(fit, peak_list, extra_elements=config.suggest_elements, blanked=config.blanked)
-                       if config.review else None)
+        library = read_library(config.library) if config.library and config.review else None
+        unexplained = (unexplained_signal(fit, peak_list, extra_elements=config.suggest_elements, blanked=config.blanked,
+                                          library=library) if config.review else None)
         if config.history:  # compare with the files measured before on this instrument, then add this one
             numbers, start = summary(fit, evaluation, calibration_ions), str(fit.time[0])[:19]
             record = history_path(target.parent, config.instrument)

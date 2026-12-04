@@ -57,6 +57,7 @@ peaks tied to their main peaks) for every spectrum.
 | `src/fairtof/peakshape.py` | Peak shape and resolution as a function of mass |
 | `src/fairtof/fit.py` | Multi-peak fit against a peak list |
 | `src/fairtof/peaklist.py` | Peak tables, formula masses, isotopes |
+| `src/fairtof/library.py` | Library of known ions: the reference in which left-over signal is looked up |
 | `src/fairtof/diagnostics.py` | Review of a fitted file: unexplained signal, doubtful peaks |
 | `src/fairtof/evaluation.py` | Checks of each processing step, computed from the file itself |
 | `src/fairtof/history.py` | Instrument history: each file compared with the files measured before it |

@@ -21,6 +21,7 @@ ELECTRON_MASS = 0.000548579909
 
 # Masses in u of the most abundant isotope (plain symbol) and of named isotopes
 # (written in brackets in a formula, e.g. [18O]). Source: AME2020 atomic mass evaluation.
+# A metal written without a mass number is its most abundant isotope (e.g. Ni is 58Ni, Mo is 98Mo).
 ISOTOPE_MASS = {
     "H": 1.00782503190, "2H": 2.01410177784, "D": 2.01410177784,
     "C": 12.0, "13C": 13.00335483534,
@@ -31,6 +32,9 @@ ISOTOPE_MASS = {
     "P": 30.97376199768,
     "S": 31.97207117354, "33S": 32.97145890862, "34S": 33.967867011,
     "Cl": 34.968852682, "35Cl": 34.968852682, "37Cl": 36.965902573,
+    "K": 38.9637064864, "Ca": 39.962590863,
+    "Al": 26.98153853, "Ti": 47.94794198, "Cr": 51.94050623, "Mn": 54.93804391,
+    "Co": 58.93319429, "Ni": 57.93534241, "Cu": 62.92959772, "Zn": 63.92914201, "Mo": 97.90540482,
     "Fe": 55.934935537, "54Fe": 53.939608189, "56Fe": 55.934935537, "57Fe": 56.935391950, "58Fe": 57.933273575,
     "Br": 78.9183376, "79Br": 78.9183376, "81Br": 80.9162882,
     "I": 126.9044726,

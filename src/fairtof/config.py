@@ -17,7 +17,7 @@ from fairtof.peaklist import EXTRA_ELEMENTS, ion_mass
 
 _ALLOWED = {
     "instrument": {"name", "reagent_ion", "blanked", "changed"},
-    "peak_table": {"path", "mode", "extra_ions", "suggest_elements"},
+    "peak_table": {"path", "mode", "extra_ions", "suggest_elements", "library"},
     "calibration": {"ions", "model", "search_ppm", "block", "select", "min_ions", "max_offset_ppm", "use_peak_list"},
     "peak_shape": {"ions"},
     "fit": {"half_window", "isotope_threshold", "tie_listed_isotopes"},
@@ -56,6 +56,7 @@ class Config:
     history: bool = True
     changed: str | None = None
     suggest_elements: dict = field(default_factory=dict)
+    library: tuple = ()
 
 
 def load_config(path):
@@ -113,6 +114,15 @@ def load_config(path):
         fail(f"'suggest_elements' in [peak_table]: {sorted(set(elements) - set(EXTRA_ELEMENTS))} cannot be added; "
              f"possible: {sorted(EXTRA_ELEMENTS)}")
 
+    library = get("peak_table", "library", [])
+    library = [library] if isinstance(library, str) else library
+    if not isinstance(library, list) or not all(isinstance(item, str) and item for item in library):
+        fail("'library' in [peak_table] must be the path of a file with known ions, or a list of such paths")
+    library = tuple(Path(item) if Path(item).is_absolute() else path.parent / item for item in library)
+    for item in library:
+        if not item.is_file():
+            fail(f"ion library not found: {item}")
+
     changed = get("instrument", "changed")
     if changed is not None:
         try:
@@ -159,5 +169,5 @@ def load_config(path):
         tie_listed_isotopes=bool(get("fit", "tie_listed_isotopes", True)),
         output_directory=directory, review=bool(get("output", "review", True)),
         report=bool(get("output", "report", False)), blanked=blanked, suggest_elements=dict(elements),
-        history=bool(get("output", "history", True)), changed=changed,
+        history=bool(get("output", "history", True)), changed=changed, library=library,
     )

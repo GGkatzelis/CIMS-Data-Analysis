@@ -62,7 +62,7 @@ def proposals(suggestions, reason=""):
     """Return the changes that the suggestions for one place of unexplained signal amount to.
 
     ``suggestions`` is the text of the result file ("switched off in the table:
-    A, B; isotope peak of C; CH4NO+ (-46 ppm), ..."): entries that are switched
+    A, B; isotope peak of C; CH4NO+ (-46 ppm, library), ..."): entries that are switched
     off become "switch on", formulas become "add". An isotope peak of a fitted
     ion is no proposal: it is fitted already.
     """
@@ -72,8 +72,8 @@ def proposals(suggestions, reason=""):
         if part.startswith("switched off in the table:"):
             found += [Change("switch on", name.strip(), reason) for name in part.split(":", 1)[1].split(",") if name.strip()]
         elif not part.startswith("isotope peak of"):
-            found += [Change("add", formula, f"{reason} ({ppm} ppm)".strip())
-                      for formula, ppm in re.findall(r"(\S+\+) \(([+-]?\d+) ppm\)", part)]
+            found += [Change("add", formula, f"{reason} ({ppm} ppm{known})".strip())
+                      for formula, ppm, known in re.findall(r"(\S+\+) \(([+-]?\d+) ppm(, library)?\)", part)]
     return found
 
 

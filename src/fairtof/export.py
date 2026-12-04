@@ -85,6 +85,8 @@ def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ion
         data.peak_table = config.peak_table.name
         data.peak_table_sha256 = file_sha256(config.peak_table)
         data.peak_list_notes = "\n".join(peak_list.notes)
+        if config.library:
+            data.ion_library = "; ".join(f"{item.name} (sha256 {file_sha256(item)})" for item in config.library)
         data.calibration_ions = ", ".join(calibration_ions)
         data.peak_shape_ions = ", ".join(peak.name for peak in peak_list.peaks
                                          if np.any(np.isclose(model.masses, peak.mass, rtol=1e-7)))
@@ -204,8 +206,10 @@ def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ion
             _text_variable(data, "unexplained_suggestions", "unexplained",
                            ["; ".join(filter(None, [", ".join(f"switched off in the table: {n}" for n in u.switched_off),
                                                     ", ".join(f"isotope peak of {n}" for n in u.isotope_of),
-                                                    ", ".join(f"{f} ({ppm:+.0f} ppm)" for f, _, ppm in u.formulas)])) for u in unexplained],
-                           "what the signal may be: table rows that are switched off, isotope peaks, formulas that fit")
+                                                    ", ".join(f"{f} ({ppm:+.0f} ppm{', library' if n < u.known else ''})"
+                                                              for n, (f, _, ppm) in enumerate(u.formulas))])) for u in unexplained],
+                           "what the signal may be: table rows that are switched off, isotope peaks, formulas that fit "
+                           "(marked 'library' if the ion library of the settings holds the ion)")
         variable("shape_ion_mass", ("shape_ion",), model.masses, "Th", "m/z of the ions that define the peak shape")
         variable("shape_ion_resolution", ("shape_ion",), model.resolutions, "1", "m/z divided by peak width (FWHM)")
         variable("shape_axis", ("shape_point",), model.grid, "1", "distance from the peak centre in peak widths (FWHM)")
@@ -235,7 +239,8 @@ def write_unexplained(path, report):
         for item in report:
             out.writerow([f"{item.mass:.4f}", f"{item.cps:.4g}", f"{item.sigma:.2g}", item.nearest,
                           f"{item.distance_fwhm:.1f}", ", ".join(item.switched_off), ", ".join(item.isotope_of),
-                          ", ".join(f"{formula} ({ppm:+.0f})" for formula, _, ppm in item.formulas)])
+                          ", ".join(f"{formula} ({ppm:+.0f}{', library' if n < item.known else ''})"
+                                    for n, (formula, _, ppm) in enumerate(item.formulas))])
     return Path(path)
 
 

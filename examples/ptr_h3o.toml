@@ -28,6 +28,9 @@ extra_ions = ["N2+", "N2H+", "O2+"]
 # of C, H, N and O; name here what else can occur with this ionisation and sample, with the largest
 # number of atoms (possible: S, Si, P, F, Cl, Br, I). Each element makes the suggestions less sure.
 # suggest_elements = { S = 1, Si = 3 }
+# Files of known ions (peak lists of Tofware, or peak tables like the one above). They are not
+# fitted: where signal is left unexplained, ions of these files at that mass are named first.
+# library = ["known_ions_h3o.txt"]
 
 [calibration]
 # Candidate calibration ions. Each file is tested: an ion is used if it is present,

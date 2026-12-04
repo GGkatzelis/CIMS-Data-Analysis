@@ -30,7 +30,9 @@ class Unexplained:
     switched_off : names of table entries that are switched off and lie at this mass.
     isotope_of : fitted peaks that have an isotope peak here (already accounted for
         with the natural ratio; left-over signal means the ratio did not hold).
-    formulas : candidate ion formulas as (formula, m/z, deviation in ppm), closest first.
+    formulas : candidate ion formulas as (formula, m/z, deviation in ppm): those of the ion library
+        first, then formulas made up from the mass, each closest first.
+    known : how many of ``formulas``, counted from the first, are ions of the library.
     """
 
     mass: float
@@ -41,10 +43,12 @@ class Unexplained:
     switched_off: tuple
     isotope_of: tuple
     formulas: tuple
+    known: int = 0
 
 
 def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0.1, min_cps=0.0,
-                       tolerance_fwhm=0.2, max_formulas=3, extra_elements=None, blanked=(), min_wing_fraction=3e-4):
+                       tolerance_fwhm=0.2, max_formulas=3, extra_elements=None, blanked=(), min_wing_fraction=3e-4,
+                       library=None):
     """Return the peaks left over in the file-average residual, largest first.
 
     The residual (data minus baseline minus fitted peaks) is searched with a peak of
@@ -62,6 +66,8 @@ def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0
     the nearest peak and switched-off table entries or isotope peaks at the place.
     Candidate formulas are those within ``tolerance_fwhm`` peak widths; they are made
     of C, H, N, O and the ``extra_elements`` (see `peaklist.candidate_formulas`).
+    With ``library`` (a `library.Library`) the known ions within that distance are
+    named first; made-up formulas follow only as far as ``max_formulas`` allows.
     Nothing is reported within the m/z ranges ``blanked`` (pairs of low, high), where
     the instrument suppresses the signal and what is left is no peak.
     """
@@ -129,9 +135,12 @@ def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0
                     if abs(p.mass - mass[i]) <= 2.0 * tolerance)
         parents = tuple(names[j] for j, satellites in enumerate(isotopes)
                         if any(abs(m - mass[i]) <= 2.0 * tolerance and ratio >= 0.001 for m, ratio in satellites))
-        formulas = tuple(candidate_formulas(mass[i], tolerance / mass[i] * 1e6, extra=extra_elements)[:max_formulas])
+        known = library.near(float(mass[i]), tolerance)[:max_formulas] if library is not None else []
+        made_up = [item for item in candidate_formulas(mass[i], tolerance / mass[i] * 1e6, extra=extra_elements)
+                   if not any(abs(item[1] / other[1] - 1.0) * 1e6 <= 1.0 for other in known)]
+        formulas = tuple(known + made_up)[:max_formulas]
         report.append(Unexplained(float(mass[i]), float(area[i] * fit.counts_to_cps), float(own_sigma[i] * fit.counts_to_cps),
-                                  names[k], float(abs(listed[k] - mass[i]) / width[i]), off, parents, formulas))
+                                  names[k], float(abs(listed[k] - mass[i]) / width[i]), off, parents, formulas, len(known)))
     return sorted(report, key=lambda item: -item.cps)
 
 
