@@ -207,10 +207,7 @@ def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ion
             variable("unexplained_cps", ("unexplained",), [u.cps for u in unexplained], "s-1", "its size as a file average")
             variable("unexplained_cps_uncertainty", ("unexplained",), [u.sigma for u in unexplained], "s-1", "counting uncertainty of that")
             _text_variable(data, "unexplained_suggestions", "unexplained",
-                           ["; ".join(filter(None, [", ".join(f"switched off in the table: {n}" for n in u.switched_off),
-                                                    ", ".join(f"isotope peak of {n}" for n in u.isotope_of),
-                                                    ", ".join(f"{f} ({ppm:+.0f} ppm{', library' if n < u.known else ''})"
-                                                              for n, (f, _, ppm) in enumerate(u.formulas))])) for u in unexplained],
+                           [suggestion_text(u) for u in unexplained],
                            "what the signal may be: table rows that are switched off, isotope peaks, formulas that fit "
                            "(marked 'library' if the ion library of the settings holds the ion)")
         variable("shape_ion_mass", ("shape_ion",), model.masses, "Th", "m/z of the ions that define the peak shape")
@@ -231,6 +228,15 @@ def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ion
                     item[:] = values
                     item.long_name = f"{group_name}: {name}"
     return path
+
+
+def suggestion_text(item):
+    """Return what a `diagnostics.Unexplained` may be, as the result file says it (read back by `trial.proposals`)."""
+    return "; ".join(filter(None, [
+        ", ".join(f"switched off in the table: {name}" for name in item.switched_off),
+        ", ".join(f"isotope peak of {name}" for name in item.isotope_of),
+        ", ".join(f"{formula} ({ppm:+.0f} ppm{', library' if n < item.known else ''})"
+                  for n, (formula, _, ppm) in enumerate(item.formulas))]))
 
 
 def write_unexplained(path, report):

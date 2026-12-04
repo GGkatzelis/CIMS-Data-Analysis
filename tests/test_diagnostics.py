@@ -81,6 +81,17 @@ def test_left_over_peaks_anywhere_between_the_steps_get_their_mass():
         assert nearest.formulas[0][0] == ion
 
 
+def test_the_search_can_be_kept_to_parts_of_the_mass_axis(fit):
+    everywhere = unexplained_signal(fit, LISTED)[0]
+    inside = unexplained_signal(fit, LISTED, ranges=[(72.7, 73.7)])
+    assert len(inside) == 1 and inside[0].mass == pytest.approx(everywhere.mass, rel=2e-6)
+    assert inside[0].cps == pytest.approx(everywhere.cps, rel=1e-3) and inside[0].switched_off == everywhere.switched_off
+    assert unexplained_signal(fit, LISTED, ranges=[(60.0, 61.0), (72.0, 72.9), (73.3, 80.0)]) == []    # just beside it: nothing
+    assert unexplained_signal(fit, LISTED, ranges=[]) == []
+    two = unexplained_signal(fit, LISTED, ranges=[(72.0, 73.06), (73.06, 74.0), (73.0, 73.5)])          # touching and overlapping
+    assert len(two) == 1 and two[0].mass == pytest.approx(everywhere.mass, rel=2e-6)
+
+
 def test_nothing_is_reported_when_the_list_is_complete():
     complete = PeakList(tuple(sorted(LISTED.peaks + (Peak("butanone", "C4H9O+", UNLISTED),), key=lambda p: p.mass)))
     result = fit_file(FakeRaw(), complete.masses, [m for m, _ in CALIBRANTS], model="sqrt")

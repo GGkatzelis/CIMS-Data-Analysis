@@ -13,7 +13,7 @@ import pytest
 from fairtof import extend, trial
 from fairtof.cli import main
 from fairtof.config import load_config
-from fairtof.extend import Candidate, Limits, candidates, in_wing, judge, propose, verdict
+from fairtof.extend import Candidate, Limits, Local, candidates, in_wing, judge, local_trial, propose, units_of, verdict
 from fairtof.peaklist import ion_mass, read_peak_table
 from fairtof.process import process_file
 from fairtof.results import Result
@@ -271,3 +271,45 @@ def test_wrong_limits_are_refused_with_the_reason(processed, line, message):
     wrong.write_text(SETTINGS + "[extend]\n" + line + "\n", encoding="utf-8")
     with pytest.raises(ValueError, match=message):
         load_config(wrong)
+
+
+# ── Trials on the unit masses concerned only ─────────────────────────
+
+def test_the_short_way_and_the_whole_file_give_the_same_proposal(processed, proposal, tmp_path):
+    short, lines = proposal
+    assert lines[-1] == "whole file processed with the proposed table: 3 of 3 peaks stand"
+    whole = propose(processed, tmp_path / "whole", whole_file=True, report=lambda line: None)
+    assert sorted(c.name for c in whole.kept) == sorted(c.name for c in short.kept)
+    for name in ("Butanone_73", "C7H8_92", "CH5N2_45", "Acetaldehyde_45", "Acetone_59"):
+        a, b = short.after, whole.after
+        assert a.mean_cps[a.index(name)] == pytest.approx(b.mean_cps[b.index(name)], rel=1e-6)   # both end with the whole file
+    assert not (short.folder / "rounds" / "1_tried").joinpath(processed.name).exists()        # no result file per trial
+    assert (whole.folder / "rounds" / "1_tried" / processed.name).exists()
+
+
+def test_a_local_trial_brings_the_unit_masses_concerned_up_to_date_and_leaves_the_rest(processed, proposal):
+    done, _ = proposal
+    base = Result.open(processed)
+    state = Local(base)
+    assert state.names == list(base.names) and state.index("Acetone_59") == base.index("Acetone_59")
+    raw, settings = processed.parent.parent / "raw.h5", done.folder / trial.SETTINGS_NAME
+    new = local_trial(raw, settings, base, state, {73, 74, 75})
+    assert set(new.names) - set(state.names) == {"Butanone_73"}                    # the other new rows are at other unit masses
+    whole = done.after
+    assert new.mean_cps[new.index("Butanone_73")] == pytest.approx(whole.mean_cps[whole.index("Butanone_73")], rel=1e-3)
+    assert new.remarks[new.index("Butanone_73")] == ""
+    at = list(new.unit_mass["mass"]).index(73)
+    assert new.unit_mass["share_not_reproduced"][at] == pytest.approx(whole.unit_mass["share_not_reproduced"][list(whole.unit_mass["mass"]).index(73)], abs=0.002)
+    assert state.unit_mass["share_not_reproduced"][at] > 0.9                      # the state before is not touched
+    assert [u for u in state.unexplained if 72.7 < u["mass"] < 73.7] and not [u for u in new.unexplained if 72.7 < u["mass"] < 73.7]
+    elsewhere = [k for k, m in enumerate(state.masses) if not 72.7 <= m < 75.7]
+    assert [new.mean_cps[new.index(state.names[k])] for k in elsewhere] == [state.mean_cps[k] for k in elsewhere]
+    assert [u["mass"] for u in new.unexplained] == [u["mass"] for u in state.unexplained if not 72.7 < u["mass"] < 75.7]
+    assert list(np.sort(new.masses)) == list(new.masses)
+
+
+def test_the_unit_masses_of_a_candidate_are_its_own_and_the_two_above():
+    assert units_of([Candidate(trial.Change("add", "C7H8+"), 92.0621, 30.0)]) == {92, 93, 94}
+    assert units_of([Candidate(trial.Change("switch on", "Some_row"), 122.9, 1.0)]) == {123, 124, 125}   # 122.9 belongs to m/z 123
+    both = units_of([Candidate(trial.Change("add", "C7H8+"), 92.06, 1.0), Candidate(trial.Change("add", "CH5N2+"), 45.05, 1.0)])
+    assert both == {45, 46, 47, 92, 93, 94} and units_of([]) == set()

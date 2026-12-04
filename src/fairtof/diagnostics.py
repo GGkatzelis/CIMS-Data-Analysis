@@ -50,7 +50,7 @@ class Unexplained:
 
 def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0.1, min_cps=0.0,
                        tolerance_fwhm=0.2, max_formulas=3, extra_elements=None, blanked=(), min_wing_fraction=3e-4,
-                       library=None):
+                       library=None, ranges=None):
     """Return the peaks left over in the file-average residual, largest first.
 
     The residual (data minus baseline minus fitted peaks) is searched with a peak of
@@ -72,6 +72,8 @@ def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0
     named first; made-up formulas follow only as far as ``max_formulas`` allows.
     Beside a fitted peak the library is searched further towards that peak, because
     the residue of a second ion lies further from the fitted peak than the ion does.
+    With ``ranges`` (pairs of low, high in m/z) only these parts of the mass axis are
+    searched.
     Nothing is reported within the m/z ranges ``blanked`` (pairs of low, high), where
     the instrument suppresses the signal and what is left is no peak.
     """
@@ -103,17 +105,26 @@ def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0
     low_mass = max(float(cal.mass(1.0)) if np.isfinite(cal.mass(1.0)) else 1.0, 10.0)
     high_mass = float(cal.mass(n_bins - 2))
     found = []
-    mass = low_mass
-    while mass < high_mass:
-        place = probe(mass)
-        if place is not None:
-            found.append(place)
-        mass += 0.25 * place[4] if place is not None else 0.25 * mass / float(model_shape.resolution(mass))
+    margin = 2.0  # peak widths searched beyond each range, so that its ends are judged like the rest
+    spans = [(low_mass, high_mass)] if ranges is None else sorted(
+        (max(low * (1.0 - margin / float(model_shape.resolution(low))), low_mass),
+         min(high * (1.0 + margin / float(model_shape.resolution(high))), high_mass)) for low, high in ranges)
+    reached = -np.inf
+    for low, high in spans:
+        mass = max(low, reached)  # ranges that touch are walked once
+        while mass < high:
+            place = probe(mass)
+            if place is not None:
+                found.append(place)
+            mass += 0.25 * place[4] if place is not None else 0.25 * mass / float(model_shape.resolution(mass))
+        reached = max(reached, mass)
     if not found:
         return []
     mass, area, sigma, nearby, width, own_sigma = np.array(found).T
     significance = area / np.maximum(sigma, 1e-12)
     keep = (significance >= min_significance) & (area >= min_fraction * nearby) & (area * fit.counts_to_cps >= min_cps)
+    if ranges is not None:
+        keep &= np.any([(mass >= low) & (mass < high) for low, high in ranges], axis=0) if len(ranges) else False
     for low, high in blanked:
         keep &= (mass < low) | (mass > high)
     wing = np.zeros(len(mass))  # the largest fitted peak within reach of each place, in the units of area

@@ -75,7 +75,7 @@ def _extend(arguments):
 
     if not Path(arguments.result).is_file():
         raise ValueError(f"no such result file: {arguments.result}")
-    done = propose(arguments.result, arguments.output, None, arguments.settings, arguments.raw)
+    done = propose(arguments.result, arguments.output, None, arguments.settings, arguments.raw, whole_file=arguments.whole_file)
     limits = done.limits
     print(f"limits (settings, section [extend]): min_gain {limits.min_gain:g}, wing_ratio {limits.wing_ratio:g}, "
           f"wing_reach {limits.wing_reach:g}, max_rounds {limits.max_rounds}")
@@ -119,6 +119,8 @@ def main(argv=None):
                                                   "are in the section [extend] of the settings file")
     extend.add_argument("result", help="result file (.fairtof.nc) of the processed file")
     extend.add_argument("-o", "--output", help="folder for the proposal (default: a new folder next to the result)")
+    extend.add_argument("--whole-file", action="store_true", help="process the whole file in every trial and not only the unit "
+                                                                   "masses concerned: several times slower")
     extend.add_argument("--settings", help="settings file of the result, if it is not found near it")
     extend.add_argument("--raw", help="raw file of the result, if it is not found near it")
     extend.set_defaults(run=_extend)

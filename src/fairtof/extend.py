@@ -21,7 +21,16 @@ with it is better than the fit without it:
    and if its unit mass is reproduced better with it than without.
 
 The three steps are repeated, because a peak that is fitted can uncover the next,
-until nothing more is found. What is proposed depends on the file: on the signal
+until nothing more is found.
+
+A trial need not process the whole file. Mass axis, baseline and peak shape do not
+depend on the peak list, and a new peak changes the fit only where it stands and
+where its isotope peaks fall. So the trials fit only the unit masses concerned
+(`local_trial`), which takes a fraction of the time. Isotope peaks of ions further
+away than four unit masses below are left out of such a trial; what this neglects
+is small against what is judged. The proposed table is then processed once in full,
+every kept peak is judged again on that result, and one that does not stand there
+is taken out. What is proposed depends on the file: on the signal
 in it and on the resolution of the instrument. A proposal from one file is a
 starting point; a peak that belongs in the list shows in other files too.
 """
@@ -38,7 +47,14 @@ import numpy as np
 import fairtof
 from fairtof import trial
 from fairtof.config import load_config
-from fairtof.peaklist import ion_mass
+from fairtof.diagnostics import peak_checks, unexplained_signal
+from fairtof.evaluation import evaluate
+from fairtof.export import suggestion_text
+from fairtof.fit import fit_file
+from fairtof.io import TofDaqFile
+from fairtof.library import read_library
+from fairtof.peaklist import PeakList, ion_mass
+from fairtof.process import load_peak_list, tied_peaks
 from fairtof.results import Result
 
 PROPOSAL_NAME, LIMITS_NAME = "proposal.csv", "proposal_limits.txt"
@@ -109,6 +125,110 @@ class Proposal:
     @property
     def kept(self):
         return [c for c in self.candidates if c.kept]
+
+
+DONORS = 4  # unit masses below an evaluated one whose peaks are fitted along: their isotope peaks reach into it
+REACH = 2   # unit masses above a new peak that are evaluated with it: where its isotope peaks fall
+
+
+class Local:
+    """The state of a file as `candidates` and `judge` need it: peaks, their review, unit masses, left-over signal.
+
+    Made from a `results.Result` and then brought up to date for single unit masses
+    by `local_trial`, without processing the whole file.
+    """
+
+    def __init__(self, result):
+        self._width = result.fwhm
+        self.names, self.masses = list(result.names), np.array(result.masses, dtype=float)
+        self.mean_cps, self.remarks = np.array(result.mean_cps, dtype=float), list(result.remarks)
+        self.unexplained = [dict(u) for u in result.unexplained]
+        self.unit_mass = {key: np.array(values) for key, values in result.unit_mass.items()}
+
+    def fwhm(self, mass):
+        return self._width(mass)
+
+    def index(self, name):
+        return self.names.index(name)
+
+    def updated(self, units, names, masses, mean_cps, remarks, unit_mass, unit_share, unexplained):
+        """Return a copy in which everything at the unit masses ``units`` is replaced by what is given."""
+        new = Local.__new__(Local)
+        new._width = self._width
+        units = np.array(sorted(units), dtype=float)
+        stay = ~np.isin(np.floor(self.masses + 0.3), units)
+        come = np.isin(np.floor(np.asarray(masses) + 0.3), units)
+        merged = sorted([(self.masses[k], self.names[k], self.mean_cps[k], self.remarks[k]) for k in np.flatnonzero(stay)]
+                        + [(masses[k], names[k], mean_cps[k], remarks[k]) for k in np.flatnonzero(come)])
+        new.masses, new.names = np.array([item[0] for item in merged]), [item[1] for item in merged]
+        new.mean_cps, new.remarks = np.array([item[2] for item in merged]), [item[3] for item in merged]
+        new.unit_mass = {key: values.copy() for key, values in self.unit_mass.items()}
+        for unit, share in zip(unit_mass, unit_share):
+            at = np.flatnonzero(new.unit_mass["mass"] == unit)
+            if unit in units and len(at):
+                new.unit_mass["share_not_reproduced"][at[0]] = share
+        new.unexplained = sorted([u for u in self.unexplained if np.floor(u["mass"] + 0.3) not in units] + list(unexplained),
+                                 key=lambda u: -u["cps"])
+        return new
+
+
+class _Shape:
+    """The peak shape of a result file in the form `fit.fit_file` takes it."""
+
+    def __init__(self, model):
+        self.model = model
+
+
+def local_trial(raw_file, trial_settings, base, state, units, library=None):
+    """Fit the unit masses ``units`` of ``raw_file`` with the peak table of ``trial_settings``; return the new `Local`.
+
+    ``base`` is the `results.Result` of the file as it was processed first: its
+    calibration ions and its peak shape are used again. ``state`` is the `Local`
+    before the trial; all but the unit masses ``units`` is taken from it. Fitted are
+    the peaks at these unit masses and at the `DONORS` unit masses below each.
+    ``library`` is the ion library of the settings if it was read before (it is the
+    same for every trial); without it the files are read again.
+    """
+    config = load_config(trial_settings)
+    full = load_peak_list(config)
+    units = sorted(int(unit) for unit in units)
+    wanted = np.zeros(len(full.peaks), dtype=bool)
+    for unit in units:
+        wanted |= (full.masses >= unit - DONORS - 0.3) & (full.masses < unit + 0.7)
+    part = PeakList(tuple(peak for peak, take in zip(full.peaks, wanted) if take), full.notes, full.unused)
+    tied = tied_peaks(config, part)
+    review, ranges = config.review_limits, [(unit - 0.3, unit + 0.7) for unit in units]
+    with TofDaqFile(raw_file) as raw:
+        fit = fit_file(raw, part.masses, base.calibration_ion_masses, isotope_peaks=part.isotope_peaks(config.isotope_threshold, tied=tied),
+                       tied=tied, block=config.block, model=config.calibration_model, search_ppm=config.search_ppm,
+                       half_window=config.half_window, peak_shape=_Shape(base.shape),
+                       reject_ppm=3.0 * config.max_offset_ppm if config.select_calibrants else None)
+    checks = peak_checks(fit, part.names, review["detection"], review["max_inflation"], review["follow_correlation"],
+                         review["follow_distance"])
+    quality = evaluate(fit, part, isotope_threshold=config.isotope_threshold, blanked=config.blanked, leave_one_out=False)
+    if library is None and config.library:
+        library = read_library(config.library)
+    places = unexplained_signal(fit, part, extra_elements=config.suggest_elements, blanked=config.blanked, library=library,
+                                min_significance=review["significance"], min_fraction=review["min_fraction"],
+                                min_wing_fraction=review["wing_fraction"], tolerance_fwhm=review["formula_tolerance"], ranges=ranges)
+    with np.errstate(invalid="ignore"):
+        mean = np.nanmean(fit.cps, axis=0) if len(fit.cps) else np.full(len(part.peaks), np.nan)
+    return state.updated(units, part.names, part.masses, mean, ["; ".join(check.remarks) for check in checks],
+                         quality.unit_mass, quality.unit_misfit,
+                         [dict(mass=u.mass, cps=u.cps, uncertainty=u.sigma, suggestions=suggestion_text(u)) for u in places])
+
+
+def units_of(offered):
+    """Return the unit masses that the candidates ``offered`` can change: their own and the `REACH` above."""
+    units = set()
+    for candidate in offered:
+        try:
+            mass = ion_mass(candidate.change.what)
+        except ValueError:  # a row of the table: it lies at the left-over signal
+            mass = candidate.place
+        for own in {int(np.floor(mass + 0.3)), int(np.floor(candidate.place + 0.3))}:
+            units |= {own + step for step in range(REACH + 1)}
+    return units
 
 
 def in_wing(result, mass, cps, limits=Limits()):
@@ -195,7 +315,7 @@ def judge(candidate, before, after, min_gain=Limits.min_gain):
                      float(after.mean_cps[k]), unit_before, unit_after)
 
 
-def propose(result_path, folder=None, limits=None, settings=None, raw_file=None, report=print):
+def propose(result_path, folder=None, limits=None, settings=None, raw_file=None, report=print, whole_file=False):
     """Make a proposal for a longer peak list from the result file ``result_path``; return a `Proposal`.
 
     The settings file and the raw file of the result are looked for near it (see
@@ -210,6 +330,11 @@ def propose(result_path, folder=None, limits=None, settings=None, raw_file=None,
     ``limits`` (a `Limits`) are the numbers that decide; by default those of the
     section ``[extend]`` of the settings file. They are written to `LIMITS_NAME` in
     the folder, so that a proposal can be traced to the limits it was made with.
+
+    The trials fit only the unit masses concerned and the result is confirmed on
+    the whole file at the end (see the top of this module). ``whole_file=True``
+    processes the whole file in every trial: several times slower, and free of the
+    small neglect of the short way.
     """
     before = Result.open(result_path)
     settings = settings or trial.find_nearby(str(before.attributes.get("settings_file", "")), before.path.parent)
@@ -222,15 +347,24 @@ def propose(result_path, folder=None, limits=None, settings=None, raw_file=None,
         raise ValueError(f"{settings} is no longer the settings file {before.path.name} was made with; process the file again first")
     limits = limits or Limits.of(load_config(settings))
     folder = Path(folder) if folder is not None else trial.new_trial_folder(before.path, "proposal")
-    current, accepted, judged, decided, left = before, [], [], set(), []
+    current, accepted, judged, decided, left = (before if whole_file else Local(before)), [], [], set(), []
+
+    known = load_config(settings).library
+    library = read_library(known) if known and not whole_file else None
+
+    def run(changes, where, state, units):
+        trial_settings, _ = trial.write_trial(settings, changes, where)
+        if whole_file:
+            return Result.open(trial.run_trial(raw_file, trial_settings))
+        return local_trial(raw_file, trial_settings, before, state, units, library)
+
     for number in range(1, limits.max_rounds + 1):
         offered, left = candidates(current, decided, limits)
         if not offered:
             break
         decided |= {(c.change.action, c.change.what) for c in offered}
-        tried_folder = folder / "rounds" / f"{number}_tried"
-        trial_settings, _ = trial.write_trial(settings, accepted + [c.change for c in offered], tried_folder)
-        tried = Result.open(trial.run_trial(raw_file, trial_settings))
+        units = units_of(offered)
+        tried = run(accepted + [c.change for c in offered], folder / "rounds" / f"{number}_tried", current, units)
         verdicts = [judge(c, current, tried, limits.min_gain) for c in offered]
         judged += verdicts
         good = [c.change for c in verdicts if c.kept]
@@ -239,18 +373,32 @@ def propose(result_path, folder=None, limits=None, settings=None, raw_file=None,
             accepted, current = accepted + good, tried
         elif good:  # the kept ones without the dropped ones beside them
             accepted += good
-            kept_folder = folder / "rounds" / f"{number}_kept"
-            trial_settings, _ = trial.write_trial(settings, accepted, kept_folder)
-            current = Result.open(trial.run_trial(raw_file, trial_settings))
-    if current is not before:
-        left = candidates(current, decided, limits)[1]
+            current = run(accepted, folder / "rounds" / f"{number}_kept", current, units)
     table = result = None
+    after = before
     folder.mkdir(parents=True, exist_ok=True)
-    if accepted:
+    if accepted and not whole_file:
+        # The whole file with the proposed table: every kept peak must stand there too.
+        after = Result.open(trial.run_trial(raw_file, trial.write_trial(settings, accepted, folder)[0]))
+        again = {(c.change.action, c.change.what): judge(c, before, after, limits.min_gain) for c in judged if c.kept}
+        fallen = {key for key, c in again.items() if not c.kept}
+        judged = [again.get((c.change.action, c.change.what), c) if c.kept else c for c in judged]
+        judged = [Candidate(c.change, c.place, c.cps, c.others, False, c.verdict.replace("dropped:", "dropped when the whole file was processed:"),
+                            c.name, c.mass, c.fitted_cps, c.unit_before, c.unit_after)
+                  if (c.change.action, c.change.what) in fallen else c for c in judged]
+        report(f"whole file processed with the proposed table: {len(again) - len(fallen)} of {len(again)} peaks stand")
+        if fallen:
+            accepted = [change for change in accepted if (change.action, change.what) not in fallen]
+            for old in (folder / trial.TABLE_NAME, after.path):
+                old.unlink()
+            after = Result.open(trial.run_trial(raw_file, trial.write_trial(settings, accepted, folder)[0])) if accepted else before
+    elif accepted:
         trial.write_trial(settings, accepted, folder)
-        table = folder / trial.TABLE_NAME
-        result = Path(shutil.copy2(current.path, folder / current.path.name))
-        current = Result.open(result)
+        after = Result.open(shutil.copy2(current.path, folder / current.path.name))
+    if accepted:
+        table, result = folder / trial.TABLE_NAME, after.path
+        left = candidates(after, decided, limits)[1]
+    current = after
     _write(folder / PROPOSAL_NAME, judged, left)
     (folder / LIMITS_NAME).write_text("\n".join([
         f"Proposal for {before.path.name}, made with fairtof {fairtof.__version__}",
