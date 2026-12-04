@@ -63,7 +63,8 @@ def peak_position(spectrum, guess_bin, search_bins):
     fitted to the bins above half height only, so that peak tails and neighbouring
     peaks do not pull the position. The fit is a weighted parabola through the
     logarithm of the signal (Guo 2011, doi:10.1109/MSP.2011.941846), which needs no
-    iteration. Returns (nan, nan) if no peak can be fitted.
+    iteration. Returns (nan, nan) if no peak can be fitted, or if the peak found has its
+    top outside the range searched (the flank of a neighbour is not a peak of its own).
     """
     spectrum = np.asarray(spectrum, dtype=float)
     if not (np.isfinite(guess_bin) and np.isfinite(search_bins) and 0 <= guess_bin <= len(spectrum) - 1):
@@ -93,7 +94,10 @@ def peak_position(spectrum, guess_bin, search_bins):
     c, b, _ = np.polyfit(x, np.log(y), 2, w=y)
     if c >= 0:
         return np.nan, np.nan
-    return low + apex - b / (2.0 * c), _FWHM_PER_SIGMA * np.sqrt(-0.5 / c)
+    position = low + apex - b / (2.0 * c)
+    if abs(position - guess_bin) > search_bins + 1.0:
+        return np.nan, np.nan  # the flank of a peak whose top lies outside the range searched
+    return position, _FWHM_PER_SIGMA * np.sqrt(-0.5 / c)
 
 
 def fit_calibration(bins, masses, model="sqrt"):

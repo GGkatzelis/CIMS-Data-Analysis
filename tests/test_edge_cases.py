@@ -345,3 +345,14 @@ def test_spectra_are_read_across_writes_and_a_wrong_range_is_refused(folder):
                 raw.spectra(start, stop)
         assert list(raw.traces()) == ["PTR-Misc"]                      # the group without data is passed over
         assert raw.counts_to_cps == pytest.approx(1.0 / (857252 * 35000e-9), rel=1e-6)
+
+
+def test_flank_of_a_neighbouring_peak_is_not_a_peak():
+    """Found on real data: a candidate ion without a peak of its own took the flank of a strong
+    neighbour, whose top lay outside the range searched, for its peak."""
+    bins = np.arange(1000.0)
+    spectrum = 5.0 + 1e4 * np.exp(-0.5 * ((bins - 500.0) / 6.0) ** 2)
+    position, _ = peak_position(spectrum, 497.0, 10.0)
+    assert abs(position - 500.0) < 0.05
+    assert np.isnan(peak_position(spectrum, 470.0, 20.0)[0])  # only the flank lies within 450..490
+    assert np.isnan(peak_position(spectrum, 530.0, 20.0)[0])
