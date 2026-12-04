@@ -6,6 +6,10 @@ unit mass with the part of each fitted peak, and every ion with its time series
 and all its numbers. Changes to the peak list can be marked and tried in a folder of
 their own (`fairtof.trial`); no result and no peak table is ever changed.
 
+Its counterpart before a run is `fairtof run` (`fairtof.viewer.before`): a window
+that shows the settings and every limit, to agree with or to change, and then
+processes the raw files.
+
 The window needs PyQt6 and matplotlib (``pip install fairtof[viewer]``). The
 figures themselves need only matplotlib and can be drawn from a script, see
 `fairtof.viewer.plots`.
@@ -25,4 +29,18 @@ def main(path=None):
     window.show()
     if path is None:
         window._choose()  # nothing to look at yet: ask which file
+    return application.exec()
+
+
+def start_run(settings=None, raw_files=()):
+    """Open the window before a run (`fairtof.viewer.before`), with a settings file and raw files if given."""
+    try:
+        from PyQt6.QtWidgets import QApplication
+    except ImportError:
+        raise RuntimeError("the window needs PyQt6 and matplotlib: pip install fairtof[viewer]") from None
+    from fairtof.viewer.before import BeforeRun
+
+    application = QApplication.instance() or QApplication([])
+    window = BeforeRun(settings, raw_files)
+    window.show()
     return application.exec()

@@ -1,4 +1,4 @@
-"""Command line: ``fairtof process SETTINGS RAW_FILE...``, ``fairtof peaks SETTINGS``, ``fairtof extend RESULT``, ``fairtof view``."""
+"""Command line: ``fairtof process SETTINGS RAW_FILE...``, ``fairtof peaks SETTINGS``, ``fairtof extend RESULT``, ``fairtof run``, ``fairtof view``."""
 
 from __future__ import annotations
 
@@ -69,6 +69,14 @@ def _view(arguments):
     return view(arguments.result)
 
 
+def _run(arguments):
+    from fairtof.viewer import start_run
+
+    if arguments.settings is not None:
+        load_config(arguments.settings)  # a settings file that is not in order is said here, not in a window
+    return start_run(arguments.settings, _raw_files(arguments.raw))
+
+
 def _extend(arguments):
     from fairtof.extend import PROPOSAL_NAME, propose
     from fairtof.trial import _not_reproduced
@@ -113,6 +121,12 @@ def main(argv=None):
     view = commands.add_parser("view", help="look through a processed file in a window (needs PyQt6 and matplotlib)")
     view.add_argument("result", nargs="?", help="result file (.fairtof.nc); without it the window opens empty")
     view.set_defaults(run=_view)
+
+    run = commands.add_parser("run", help="open a window that shows the settings and every limit, to agree with or to change, "
+                                          "and then processes raw files (needs PyQt6 and matplotlib)")
+    run.add_argument("settings", nargs="?", help="settings file (TOML); without it the window asks")
+    run.add_argument("raw", nargs="*", help="raw files; wildcards allowed; more can be added in the window")
+    run.set_defaults(run=_run)
 
     extend = commands.add_parser("extend", help="propose more peaks for the peak list from the signal a processed file left "
                                                   "unexplained; the peak table itself is not changed. The limits that decide "

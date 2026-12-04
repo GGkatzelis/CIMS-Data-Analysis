@@ -11,6 +11,7 @@ fairtof peaks    settings.toml                       # show the peak list and no
 fairtof process  settings.toml  raw/*.h5 -o results  # process raw files
 fairtof process  settings.toml  raw/*.h5 -o results --skip-existing   # only files not yet done
 fairtof process  settings.toml  raw/*.h5 -o results --report          # also write a quality report
+fairtof run      settings.toml  raw/*.h5              # a window first: see every limit, agree or change, then process
 fairtof view     results/file.fairtof.nc             # look through a processed file in a window
 ```
 
@@ -30,6 +31,13 @@ raw file these files are written:
 name, or when `scripts/view_results.py` is run from an editor, it asks which one. It shows the checks of each
 processing step, mass calibration, baseline and peak shape, every unit mass with the part of each fitted peak, and every
 ion with its time series and all its numbers. It reads the result file only and changes no result and no peak table.
+
+`fairtof run` (or `scripts/start_run.py` from an editor) is the counterpart before a run. Its window shows the settings
+file and, in a table, every limit that decides what a check accepts, what the review reports and which peaks a proposal
+keeps: its value, the first choice of the software and what it means. Agree with them or change them; changed limits are
+saved as a settings file first and the run reads that file, so the settings file stays the one record of a run. The window
+then processes the chosen raw files and opens the result in the viewer. No limit is fixed in the code: all are settings
+(sections `[checks]`, `[review]` and `[extend]`, see `examples/ptr_h3o.toml`).
 
 Changes to the peak list can be tried from the viewer. On the page of a unit mass, mark what should be different: switch on
 an entry of the table that is switched off, add an ion by its formula, or switch off a listed peak; proposals come from the
@@ -66,13 +74,14 @@ peaks tied to their main peaks) for every spectrum.
 | `src/fairtof/export.py` | Result files with provenance |
 | `src/fairtof/trial.py` | Trying a change to the peak list: trial copy of the peak table and settings, trial run, comparison |
 | `src/fairtof/results.py` | Reads a result file back: every number of an ion, the part of each peak in the averaged signal |
-| `src/fairtof/viewer/` | Window to look through a processed file (`fairtof view`); its figures also work from a script |
+| `src/fairtof/viewer/` | Window to look through a processed file (`fairtof view`); its figures also work from a script. `before.py`: window before a run (`fairtof run`) that shows the settings and every limit |
 | `src/fairtof/config.py`, `process.py`, `cli.py` | Settings file, one file start to finish, command line |
 | `examples/` | Example settings file |
 | `src/fairtof/synthetic.py` | Synthetic spectra with known answers, for testing accuracy |
 | `tests/` | Tests (see Development) |
 | `.github/workflows/tests.yml` | Runs the tests on GitHub on every push (any branch) and on pull requests to main |
 | `scripts/view_results.py` | Opens the viewer from the editor: run it and choose a result file |
+| `scripts/start_run.py` | Opens the window before a run from the editor |
 | `scripts/` | Otherwise one-off trial and comparison scripts (OpenTof, IDL) |
 
 ## Development

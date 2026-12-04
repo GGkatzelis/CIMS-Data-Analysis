@@ -9,6 +9,7 @@ result file. See ``examples/ptr_h3o.toml`` for a commented example.
 from __future__ import annotations
 
 import datetime
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -107,6 +108,68 @@ class Config:
         return {**{key: checks[key] for key in ("calibration_ppm", "mass_error_ppm", "mass_trend_ppm", "resolution_deviation",
                                                "baseline_excess", "isotope_ratio")},
                 "misfit": checks["not_reproduced"], "noise_ratio": (checks["noise_low"], checks["noise_high"])}
+
+    @property
+    def limit_values(self):
+        """Every limit as the settings file names it: {section: {setting: value}} (see `LIMIT_SETTINGS`)."""
+        return {"checks": dict(self.checks), "review": dict(self.review_limits),
+                "extend": {key: getattr(self, f"extend_{key}") for key in LIMIT_SETTINGS["extend"]}}
+
+
+def _number(value):
+    """A number as it is written into a settings file."""
+    if isinstance(value, int):
+        return str(value)
+    short = f"{value:g}"
+    return short if float(short) == value else repr(value)
+
+
+def with_limits(text, values):
+    """Return the text of a settings file with limits set: ``values`` is {section: {setting: number}}.
+
+    A setting the text has keeps its line and its comment, only the number is
+    replaced. One it does not have is added at the end of its section, with
+    what it means as comment; a section that is missing is added at the end.
+    Nothing else of the text is touched.
+    """
+    wanted = {}
+    for section, settings in values.items():
+        for key, value in settings.items():
+            if key not in LIMIT_SETTINGS.get(section, {}):
+                raise ValueError(f"'{key}' in [{section}] is not a limit")
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"'{key}' in [{section}] must be a number")
+            wanted[(section, key)] = value
+    lines, section, last, missing = text.splitlines(), None, {}, dict(wanted)
+    for at, line in enumerate(lines):
+        head = re.match(r"\s*\[([A-Za-z_]+)\]\s*(#.*)?$", line)
+        if head:
+            section = head.group(1)
+            last[section] = at
+            continue
+        setting = re.match(r"(\s*)([A-Za-z_0-9]+)(\s*=\s*)([^#]*?)(\s*#.*)?$", line)
+        if setting is None:
+            continue
+        last[section] = at
+        if (section, setting.group(2)) in missing:
+            value = missing.pop((section, setting.group(2)))
+            lines[at] = f"{setting.group(1)}{setting.group(2)}{setting.group(3)}{_number(value)}{setting.group(5) or ''}"
+    added = {}
+    for (section, key), value in missing.items():
+        added.setdefault(section, []).append(f"{key} = {_number(value)}    # {LIMIT_SETTINGS[section][key][1]}")
+    for section in sorted((s for s in added if s in last), key=lambda s: -last[s]):  # from the end: the places before stay valid
+        lines[last[section] + 1:last[section] + 1] = added.pop(section)
+    for section, new in added.items():
+        lines += ["", f"[{section}]", *new]
+    result = "\n".join(lines) + "\n"
+    try:
+        data = tomllib.loads(result)
+    except tomllib.TOMLDecodeError as problem:
+        raise ValueError(f"the limits could not be written into the settings: {problem}") from None
+    wrong = [f"'{key}' in [{section}]" for (section, key), value in wanted.items() if data.get(section, {}).get(key) != value]
+    if wrong:
+        raise ValueError(f"the limits could not be written into the settings: {', '.join(wrong)}")
+    return result
 
 
 def load_config(path):

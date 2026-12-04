@@ -132,6 +132,9 @@ class Viewer(QMainWindow):
         open_action.setShortcut("Ctrl+O")
         open_action.triggered.connect(self._choose)
         menu.addAction(open_action)
+        run_action = QAction("&Process raw files...", self)
+        run_action.triggered.connect(self.before_run)
+        menu.addAction(run_action)
         quit_action = QAction("&Quit", self)
         quit_action.setShortcut("Ctrl+Q")
         quit_action.triggered.connect(self.close)
@@ -281,6 +284,14 @@ class Viewer(QMainWindow):
         return page
 
     # ── Loading ──────────────────────────────────────────────────────────────
+
+    def before_run(self):
+        """Open the window before a run; what it processes is shown in this viewer."""
+        from fairtof.viewer.before import BeforeRun
+
+        self.before = BeforeRun(viewer=self)
+        self.before.show()
+        return self.before
 
     def _choose(self):
         start = str(QSettings("fairtof", "viewer").value("folder", "") or "")  # where the last file was opened
