@@ -13,6 +13,7 @@ with it is better than the fit without it:
    Formulas made up from the mass alone are not used. No candidate is taken for a
    place in the wing of a much larger peak: what is left there is a misfit of the
    shape of that peak.
+   The limits of this and of step 3 are settings (section ``[extend]``, see `Limits`).
 2. Trial. The file is processed again with all candidates (see `fairtof.trial`).
 3. Verdict. A candidate is kept if the review of the trial has no remark on it
    (see `diagnostics.peak_checks`: detected, not negative, separable from its
@@ -34,13 +35,35 @@ from pathlib import Path
 
 import numpy as np
 
+import fairtof
 from fairtof import trial
+from fairtof.config import load_config
 from fairtof.peaklist import ion_mass
 from fairtof.results import Result
 
-PROPOSAL_NAME = "proposal.csv"
-WING_RATIO, WING_REACH = 300.0, 6.0  # a peak this many times larger within this many peak widths: its wing
-MIN_GAIN = 0.01                       # the share of its unit mass not reproduced must fall by at least this
+PROPOSAL_NAME, LIMITS_NAME = "proposal.csv", "proposal_limits.txt"
+
+
+@dataclass(frozen=True)
+class Limits:
+    """The numbers that decide a proposal. They are settings (section ``[extend]``), not part of the code.
+
+    min_gain : a peak is kept only if the share of the signal at its unit mass that
+        the fit does not reproduce falls by at least this (0.01: one percent of that signal).
+    wing_ratio, wing_reach : no candidate is taken for left-over signal that has a
+        fitted peak more than ``wing_ratio`` times its size within ``wing_reach`` peak widths.
+    max_rounds : how often candidates are looked for again after peaks were added.
+    """
+
+    min_gain: float = 0.01
+    wing_ratio: float = 300.0
+    wing_reach: float = 6.0
+    max_rounds: int = 4
+
+    @classmethod
+    def of(cls, config):
+        """Return the limits a `config.Config` holds."""
+        return cls(config.extend_min_gain, config.extend_wing_ratio, config.extend_wing_reach, config.extend_max_rounds)
 
 
 @dataclass(frozen=True)
@@ -81,19 +104,20 @@ class Proposal:
     left: tuple
     before: Result
     after: Result
+    limits: Limits = Limits()
 
     @property
     def kept(self):
         return [c for c in self.candidates if c.kept]
 
 
-def in_wing(result, mass, cps):
-    """True if a fitted peak more than `WING_RATIO` times the size ``cps`` lies within `WING_REACH` peak widths of ``mass``."""
-    near = np.abs(result.masses - mass) < WING_REACH * result.fwhm(mass)
-    return bool(np.any(near & (np.nan_to_num(result.mean_cps) > WING_RATIO * cps)))
+def in_wing(result, mass, cps, limits=Limits()):
+    """True if a fitted peak more than ``limits.wing_ratio`` times the size ``cps`` lies within ``limits.wing_reach`` peak widths of ``mass``."""
+    near = np.abs(result.masses - mass) < limits.wing_reach * result.fwhm(mass)
+    return bool(np.any(near & (np.nan_to_num(result.mean_cps) > limits.wing_ratio * cps)))
 
 
-def candidates(result, done=()):
+def candidates(result, done=(), limits=Limits()):
     """Return (candidates, places without one) for the left-over signal of ``result``.
 
     ``done`` holds the (action, what) of changes that were decided on before; they
@@ -106,7 +130,7 @@ def candidates(result, done=()):
         offered = trial.proposals(place["suggestions"], f"{cps:.3g} cps unexplained at {mass:.4f}")
         on = [c for c in offered if c.action == "switch on"]
         known = [c for c in offered if c.action == "add" and "library" in c.reason]
-        if in_wing(result, mass, cps):
+        if in_wing(result, mass, cps, limits):
             left.append((mass, cps, "in the wing of a much larger peak"))
         elif on or known:
             fresh = [c for c in on + known if (c.action, c.what) not in done]
@@ -122,7 +146,7 @@ def candidates(result, done=()):
     return found, left
 
 
-def verdict(remark, worse, before, after, min_gain=MIN_GAIN):
+def verdict(remark, worse, before, after, min_gain=Limits.min_gain):
     """Return (kept, reason) for a candidate from what its trial showed.
 
     ``remark`` is the review's remark on the new peak ("" if none), ``worse`` the
@@ -149,7 +173,7 @@ def _unit_share(result, mass):
     return float(unit["share_not_reproduced"][at[0]]) if len(at) else float("nan")
 
 
-def judge(candidate, before, after):
+def judge(candidate, before, after, min_gain=Limits.min_gain):
     """Return ``candidate`` with the verdict that the trial result ``after`` gives it, compared with ``before``."""
     change = candidate.change
     if change.action == "switch on":
@@ -166,12 +190,12 @@ def judge(candidate, before, after):
              if j != k and abs(after.masses[j] - mass) < reach and after.names[j] in before.names
              and after.remarks[j] and not before.remarks[before.index(after.names[j])]]
     unit_before, unit_after = _unit_share(before, mass), _unit_share(after, mass)
-    kept, reason = verdict(after.remarks[k], worse, unit_before, unit_after)
+    kept, reason = verdict(after.remarks[k], worse, unit_before, unit_after, min_gain)
     return Candidate(change, candidate.place, candidate.cps, candidate.others, kept, reason, after.names[k], mass,
                      float(after.mean_cps[k]), unit_before, unit_after)
 
 
-def propose(result_path, folder=None, max_rounds=4, settings=None, raw_file=None, report=print):
+def propose(result_path, folder=None, limits=None, settings=None, raw_file=None, report=print):
     """Make a proposal for a longer peak list from the result file ``result_path``; return a `Proposal`.
 
     The settings file and the raw file of the result are looked for near it (see
@@ -181,7 +205,11 @@ def propose(result_path, folder=None, max_rounds=4, settings=None, raw_file=None
     the file processed with it, and `PROPOSAL_NAME`: every candidate with its
     verdict and every place of left-over signal without one. ``report`` is called
     with a line of text after each step. If nothing can be proposed the folder
-    holds only `PROPOSAL_NAME`.
+    holds only `PROPOSAL_NAME` and `LIMITS_NAME`.
+
+    ``limits`` (a `Limits`) are the numbers that decide; by default those of the
+    section ``[extend]`` of the settings file. They are written to `LIMITS_NAME` in
+    the folder, so that a proposal can be traced to the limits it was made with.
     """
     before = Result.open(result_path)
     settings = settings or trial.find_nearby(str(before.attributes.get("settings_file", "")), before.path.parent)
@@ -192,17 +220,18 @@ def propose(result_path, folder=None, max_rounds=4, settings=None, raw_file=None
         raise ValueError(f"the {missing} of {before.path.name} was not found near it; give its path")
     if trial.settings_changed(before, settings):
         raise ValueError(f"{settings} is no longer the settings file {before.path.name} was made with; process the file again first")
+    limits = limits or Limits.of(load_config(settings))
     folder = Path(folder) if folder is not None else trial.new_trial_folder(before.path, "proposal")
     current, accepted, judged, decided, left = before, [], [], set(), []
-    for number in range(1, max_rounds + 1):
-        offered, left = candidates(current, decided)
+    for number in range(1, limits.max_rounds + 1):
+        offered, left = candidates(current, decided, limits)
         if not offered:
             break
         decided |= {(c.change.action, c.change.what) for c in offered}
         tried_folder = folder / "rounds" / f"{number}_tried"
         trial_settings, _ = trial.write_trial(settings, accepted + [c.change for c in offered], tried_folder)
         tried = Result.open(trial.run_trial(raw_file, trial_settings))
-        verdicts = [judge(c, current, tried) for c in offered]
+        verdicts = [judge(c, current, tried, limits.min_gain) for c in offered]
         judged += verdicts
         good = [c.change for c in verdicts if c.kept]
         report(f"round {number}: {len(offered)} candidates tried, {len(good)} kept")
@@ -214,7 +243,7 @@ def propose(result_path, folder=None, max_rounds=4, settings=None, raw_file=None
             trial_settings, _ = trial.write_trial(settings, accepted, kept_folder)
             current = Result.open(trial.run_trial(raw_file, trial_settings))
     if current is not before:
-        left = candidates(current, decided)[1]
+        left = candidates(current, decided, limits)[1]
     table = result = None
     folder.mkdir(parents=True, exist_ok=True)
     if accepted:
@@ -223,7 +252,19 @@ def propose(result_path, folder=None, max_rounds=4, settings=None, raw_file=None
         result = Path(shutil.copy2(current.path, folder / current.path.name))
         current = Result.open(result)
     _write(folder / PROPOSAL_NAME, judged, left)
-    return Proposal(folder, table, result, tuple(judged), tuple(left), before, current)
+    (folder / LIMITS_NAME).write_text("\n".join([
+        f"Proposal for {before.path.name}, made with fairtof {fairtof.__version__}",
+        f"settings: {Path(settings).name}; the limits are those of its section [extend] unless given otherwise",
+        "",
+        f"min_gain = {limits.min_gain:g}     a peak is kept only if the share of its unit mass not reproduced falls by this",
+        f"wing_ratio = {limits.wing_ratio:g}   no candidate where a fitted peak this many times larger lies within ...",
+        f"wing_reach = {limits.wing_reach:g}     ... this many peak widths",
+        f"max_rounds = {limits.max_rounds}     how often candidates were looked for again",
+        "",
+        "Fixed by the method, not by a limit: candidates come from switched-off rows of the peak table and from the",
+        "ion library only; a peak with a remark of the review, or one that makes a neighbour doubtful, is not kept.",
+        ""]), encoding="utf-8")
+    return Proposal(folder, table, result, tuple(judged), tuple(left), before, current, limits)
 
 
 def _write(path, judged, left):

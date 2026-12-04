@@ -75,7 +75,10 @@ def _extend(arguments):
 
     if not Path(arguments.result).is_file():
         raise ValueError(f"no such result file: {arguments.result}")
-    done = propose(arguments.result, arguments.output, arguments.rounds, arguments.settings, arguments.raw)
+    done = propose(arguments.result, arguments.output, None, arguments.settings, arguments.raw)
+    limits = done.limits
+    print(f"limits (settings, section [extend]): min_gain {limits.min_gain:g}, wing_ratio {limits.wing_ratio:g}, "
+          f"wing_reach {limits.wing_reach:g}, max_rounds {limits.max_rounds}")
     kept, dropped = len(done.kept), len(done.candidates) - len(done.kept)
     print(f"{kept} peaks proposed, {dropped} tried and not proposed, {len(done.left)} places of left-over signal without a candidate")
     if kept:
@@ -112,10 +115,10 @@ def main(argv=None):
     view.set_defaults(run=_view)
 
     extend = commands.add_parser("extend", help="propose more peaks for the peak list from the signal a processed file left "
-                                                  "unexplained; the peak table itself is not changed")
+                                                  "unexplained; the peak table itself is not changed. The limits that decide "
+                                                  "are in the section [extend] of the settings file")
     extend.add_argument("result", help="result file (.fairtof.nc) of the processed file")
     extend.add_argument("-o", "--output", help="folder for the proposal (default: a new folder next to the result)")
-    extend.add_argument("--rounds", type=int, default=4, help="how often to look again after adding peaks (default 4)")
     extend.add_argument("--settings", help="settings file of the result, if it is not found near it")
     extend.add_argument("--raw", help="raw file of the result, if it is not found near it")
     extend.set_defaults(run=_extend)

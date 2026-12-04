@@ -13,7 +13,7 @@ import pytest
 from fairtof import extend, trial
 from fairtof.cli import main
 from fairtof.config import load_config
-from fairtof.extend import Candidate, candidates, in_wing, judge, propose, verdict
+from fairtof.extend import Candidate, Limits, candidates, in_wing, judge, propose, verdict
 from fairtof.peaklist import ion_mass, read_peak_table
 from fairtof.process import process_file
 from fairtof.results import Result
@@ -176,15 +176,15 @@ def test_the_list_of_the_proposal_names_every_candidate_and_every_place_left(pro
 def test_a_second_proposal_gets_a_folder_of_its_own_and_one_can_be_named(processed, proposal, tmp_path):
     assert trial.new_trial_folder(processed, "proposal") == processed.parent / "raw.proposal_2"
     assert trial.new_trial_folder(processed) == processed.parent / "raw.trial_1"
-    done = propose(processed, tmp_path / "mine", max_rounds=1, report=lambda line: None)
-    assert done.folder == tmp_path / "mine" and len(done.kept) == 3
+    done = propose(processed, tmp_path / "mine", Limits(max_rounds=1), report=lambda line: None)
+    assert done.folder == tmp_path / "mine" and len(done.kept) == 3 and done.limits.max_rounds == 1
 
 
 def test_with_nothing_to_propose_only_the_list_is_written(proposal, tmp_path):
     done, _ = proposal
     again = propose(done.result, tmp_path / "again", report=lambda line: None)   # the proposal of a file that has all its peaks
     assert again.kept == [] and again.table is None and again.result is None and again.after is again.before
-    assert [p.name for p in again.folder.iterdir()] == [extend.PROPOSAL_NAME]
+    assert sorted(p.name for p in again.folder.iterdir()) == [extend.PROPOSAL_NAME, extend.LIMITS_NAME]
 
 
 def test_a_candidate_that_is_not_fitted_or_does_not_help_is_dropped(processed, proposal):
@@ -200,8 +200,9 @@ def test_a_candidate_that_is_not_fitted_or_does_not_help_is_dropped(processed, p
 
 
 def test_the_command_says_what_was_proposed_and_where_it_is(processed, tmp_path, capsys):
-    assert main(["extend", str(processed), "-o", str(tmp_path / "cli"), "--rounds", "2"]) == 0
+    assert main(["extend", str(processed), "-o", str(tmp_path / "cli")]) == 0
     out = capsys.readouterr().out
+    assert "limits (settings, section [extend]): min_gain 0.01, wing_ratio 300, wing_reach 6, max_rounds 4" in out
     assert "round 1: 3 candidates tried, 3 kept" in out and "3 peaks proposed, 0 tried and not proposed" in out
     assert "peaks: 6 -> 9" in out and str(tmp_path / "cli" / trial.TABLE_NAME) in out
     assert "The peak table itself is unchanged." in out
@@ -223,3 +224,50 @@ def test_sources_that_are_missing_or_changed_are_named(processed, tmp_path):
     changed.write_text(SETTINGS.replace("block = 5", "block = 3"), encoding="utf-8")
     with pytest.raises(ValueError, match="no longer the settings file"):
         propose(processed, settings=changed)
+
+
+# ── The limits are settings ──────────────────────────────────────────
+
+def test_the_limits_come_from_the_settings_and_are_written_beside_the_proposal(processed, tmp_path):
+    folder = processed.parent.parent
+    assert Limits.of(load_config(folder / "settings.toml")) == Limits() == Limits(0.01, 300.0, 6.0, 4)
+    own = folder / "own.toml"
+    own.write_text(SETTINGS + "[extend]\nmin_gain = 0.02\nwing_ratio = 50\nwing_reach = 3.5\nmax_rounds = 2\n", encoding="utf-8")
+    assert Limits.of(load_config(own)) == Limits(0.02, 50.0, 3.5, 2)
+    # the limits have no part in processing: a result made before they were changed is still that of these settings
+    assert not trial.settings_changed(Result.open(processed), own)
+    done = propose(processed, tmp_path / "own", settings=own, report=lambda line: None)
+    assert done.limits == Limits(0.02, 50.0, 3.5, 2) and len(done.kept) == 3
+    text = (done.folder / extend.LIMITS_NAME).read_text(encoding="utf-8")
+    for line in ("min_gain = 0.02", "wing_ratio = 50", "wing_reach = 3.5", "max_rounds = 2", "settings: own.toml", processed.name):
+        assert line in text
+    given = propose(processed, tmp_path / "given", Limits(min_gain=0.5), settings=own, report=lambda line: None)
+    assert "min_gain = 0.5" in (given.folder / extend.LIMITS_NAME).read_text(encoding="utf-8")
+
+
+def test_a_higher_gain_asked_for_drops_peaks_and_a_wider_wing_takes_candidates_away(processed, tmp_path):
+    strict = propose(processed, tmp_path / "strict", Limits(min_gain=0.995), report=lambda line: None)
+    kept = sorted(c.name for c in strict.kept)                           # only where nearly all of the unit mass was unexplained
+    assert kept == ["Butanone_73"] and len(strict.candidates) >= 3
+    dropped = next(c for c in strict.candidates if c.change.what == "CH5N2+")
+    assert not dropped.kept and "no better with it" in dropped.verdict
+    result = Result.open(processed)
+    assert len(candidates(result, limits=Limits(wing_ratio=2.0, wing_reach=1.0))[0]) == 2     # CH5N2+ beside acetaldehyde goes
+    assert len(candidates(result, limits=Limits(wing_ratio=2.0, wing_reach=0.5))[0]) == 3
+    acetone, width, size = ion_mass("C3H7O+"), result.fwhm(59.0), float(result.mean_cps[result.index("Acetone_59")])
+    assert in_wing(result, acetone + 2.9 * width, size / 51, Limits(wing_ratio=50.0, wing_reach=3.0))
+    assert not in_wing(result, acetone + 3.1 * width, size / 51, Limits(wing_ratio=50.0, wing_reach=3.0))
+    assert not in_wing(result, acetone + 2.9 * width, size / 49, Limits(wing_ratio=50.0, wing_reach=3.0))
+
+
+@pytest.mark.parametrize("line, message", [
+    ("min_gain = 0", "must be a number above 0 and below 1"), ("min_gain = 1.0", "must be a number above 0 and below 1"),
+    ('min_gain = "1 %"', "must be a number above 0"), ("wing_ratio = -3", "must be a number above 0"),
+    ("wing_reach = true", "must be a number above 0"), ("max_rounds = 0", "whole number, 1 or more"),
+    ("max_rounds = 2.5", "whole number, 1 or more"), ("gain = 0.1", "unknown setting"),
+])
+def test_wrong_limits_are_refused_with_the_reason(processed, line, message):
+    wrong = processed.parent.parent / "wrong.toml"
+    wrong.write_text(SETTINGS + "[extend]\n" + line + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=message):
+        load_config(wrong)

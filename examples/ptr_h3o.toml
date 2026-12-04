@@ -77,3 +77,12 @@ report = false                # also write a quality report with figures (needs 
 # compare each file with the 20 files measured before it: what is unusual for this instrument is reported
 # as a check, also if it is within every fixed limit. Give each instrument its own name above.
 history = true
+
+[extend]
+# Limits of "fairtof extend", which proposes more peaks for the peak list from the signal a file left
+# unexplained. They decide what is proposed, so they belong here and not in the code; the values used
+# are written into the folder of each proposal. They have no part in processing a file.
+min_gain = 0.01               # a peak is kept only if the share of its unit mass that the fit does not reproduce falls by this
+wing_ratio = 300              # no candidate for left-over signal with a fitted peak this many times larger ...
+wing_reach = 6                # ... within this many peak widths: that is a misfit of the shape of the large peak
+max_rounds = 4                # how often candidates are looked for again after peaks were added

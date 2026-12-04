@@ -22,6 +22,7 @@ _ALLOWED = {
     "peak_shape": {"ions"},
     "fit": {"half_window", "isotope_threshold", "tie_listed_isotopes"},
     "output": {"directory", "review", "report", "history"},
+    "extend": {"min_gain", "wing_ratio", "wing_reach", "max_rounds"},
 }
 
 
@@ -58,6 +59,10 @@ class Config:
     suggest_elements: dict = field(default_factory=dict)
     library: tuple = ()
     source_ions: tuple = ()
+    extend_min_gain: float = 0.01
+    extend_wing_ratio: float = 300.0
+    extend_wing_reach: float = 6.0
+    extend_max_rounds: int = 4
 
 
 def load_config(path):
@@ -124,6 +129,16 @@ def load_config(path):
         except ValueError as problem:
             fail(f"'source_ions' in [instrument]: {problem}")
 
+    limits = {}
+    for key, default in (("min_gain", 0.01), ("wing_ratio", 300.0), ("wing_reach", 6.0)):
+        value = get("extend", key, default)
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or not value > 0 or (key == "min_gain" and value >= 1):
+            fail(f"'{key}' in [extend] must be a number above 0" + (" and below 1 (a share of the signal)" if key == "min_gain" else ""))
+        limits[key] = float(value)
+    max_rounds = get("extend", "max_rounds", 4)
+    if not isinstance(max_rounds, int) or isinstance(max_rounds, bool) or max_rounds < 1:
+        fail("'max_rounds' in [extend] must be a whole number, 1 or more")
+
     library = get("peak_table", "library", [])
     library = [library] if isinstance(library, str) else library
     if not isinstance(library, list) or not all(isinstance(item, str) and item for item in library):
@@ -180,5 +195,6 @@ def load_config(path):
         output_directory=directory, review=bool(get("output", "review", True)),
         report=bool(get("output", "report", False)), blanked=blanked, suggest_elements=dict(elements),
         history=bool(get("output", "history", True)), changed=changed, library=library,
-        source_ions=tuple(source_ions),
+        source_ions=tuple(source_ions), extend_min_gain=limits["min_gain"], extend_wing_ratio=limits["wing_ratio"],
+        extend_wing_reach=limits["wing_reach"], extend_max_rounds=max_rounds,
     )

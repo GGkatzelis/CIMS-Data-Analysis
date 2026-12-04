@@ -311,10 +311,18 @@ def effect(before, after):
             "unexplained": (len(before.unexplained), len(after.unexplained))}
 
 
-def settings_changed(result, settings):
-    """Return True if the settings file ``settings`` no longer has the text stored in the result."""
+def settings_changed(result, settings, ignore=("extend",)):
+    """Return True if the settings file ``settings`` no longer says what the settings stored in the result say.
+
+    The sections ``ignore`` are not compared: the limits of a proposal (see
+    `fairtof.extend`) have no part in processing a file and may be changed after it.
+    """
     stored = str(result.attributes.get("settings", ""))
+
+    def read(text):
+        return {section: content for section, content in tomllib.loads(text).items() if section not in ignore}
+
     try:
-        return tomllib.loads(stored) != tomllib.loads(Path(settings).read_text(encoding="utf-8"))
+        return read(stored) != read(Path(settings).read_text(encoding="utf-8"))
     except (tomllib.TOMLDecodeError, OSError):
         return True
