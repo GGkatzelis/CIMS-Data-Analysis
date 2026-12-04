@@ -207,6 +207,22 @@ def test_an_ion_in_the_library_and_among_the_made_up_formulas_is_named_once(fold
     assert text.count("C4H9O+") == 1 and text.startswith("C4H9O+ (") and "library" in text.split(")")[0]
 
 
+def test_beside_a_fitted_peak_the_library_is_searched_towards_that_peak_only(folder, tmp_path, write_raw_file):
+    # an unlisted ion 0.55 peak widths above acetaldehyde; its residue lies at about 0.8 widths
+    second = ion_mass("C2H5O+") * (1 + 0.55 / 2200)
+    write_raw_file(folder / "beside.h5", [(ion_mass(ion), 40000.0) for ion in STRONG] + [(second, 20000.0)])
+    tofware(folder / "sides.txt", [row("CH5N2+", "45.044724", "CH5N2"), row("C2H7N+", "45.057849", "C2H7N")])
+    done = process_file(folder / "beside.h5", load_config(write_settings(folder, 'library = "sides.txt"', "sides.toml")), tmp_path)
+    with netCDF4.Dataset(done.result) as data:
+        k = int(np.argmax(np.asarray(data["unexplained_cps"][:])))
+        place, text = float(data["unexplained_mass"][k]), data["unexplained_suggestions"][k]
+    width = 45.03 / 2200
+    assert 0.7 * width < place - ion_mass("C2H5O+") < 0.9 * width
+    assert (place - ion_mass("CH5N2+")) > 0.2 * width                   # further than the usual reach, on the near side: named
+    assert "CH5N2+ (-" in text and "library" in text
+    assert (ion_mass("C2H7N+") - place) > 0.2 * width and "C2H7N+" not in text   # as far on the other side: not named
+
+
 def test_proposals_read_a_library_ion_and_say_where_it_is_from():
     found = trial.proposals("isotope peak of X; C7H8+ (+1 ppm, library), C3H10NO2+ (+93 ppm)", "31 cps at 92.062")
     assert [(c.action, c.what) for c in found] == [("add", "C7H8+"), ("add", "C3H10NO2+")]

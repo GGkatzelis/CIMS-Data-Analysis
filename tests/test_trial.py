@@ -33,6 +33,9 @@ def test_suggestions_for_unexplained_signal_become_proposals():
     assert proposals(text, "45.7 cps at 123.0299") == [
         Change("switch on", "C7H7O2_123", "45.7 cps at 123.0299"), Change("switch on", "Other_123", "45.7 cps at 123.0299"),
         Change("add", "C3H7O5+", "45.7 cps at 123.0299 (-9 ppm)"), Change("add", "C10H3+", "45.7 cps at 123.0299 (+57 ppm)")]
+    # as the result file writes two rows at one place: the words before each of them
+    assert proposals("switched off in the table: A_62, switched off in the table: B_62; isotope peak of X, isotope peak of Y") == [
+        Change("switch on", "A_62"), Change("switch on", "B_62")]
     assert proposals("isotope peak of Acetaldehyde_45") == [] and proposals("") == []
     assert proposals("CH4NO+ (-46 ppm)") == [Change("add", "CH4NO+", "(-46 ppm)")]
     assert str(Change("switch off", "Absent_121")) == "switch off Absent_121"

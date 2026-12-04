@@ -70,6 +70,8 @@ def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0
     of C, H, N, O and the ``extra_elements`` (see `peaklist.candidate_formulas`).
     With ``library`` (a `library.Library`) the known ions within that distance are
     named first; made-up formulas follow only as far as ``max_formulas`` allows.
+    Beside a fitted peak the library is searched further towards that peak, because
+    the residue of a second ion lies further from the fitted peak than the ion does.
     Nothing is reported within the m/z ranges ``blanked`` (pairs of low, high), where
     the instrument suppresses the signal and what is left is no peak.
     """
@@ -161,7 +163,17 @@ def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0
                     if abs(p.mass - mass[i]) <= 2.0 * tolerance)
         parents = tuple(names[j] for j, satellites in enumerate(isotopes)
                         if any(abs(m - mass[i]) <= 2.0 * tolerance and ratio >= 0.001 for m, ratio in satellites))
-        known = library.near(float(mass[i]), tolerance)[:max_formulas] if library is not None else []
+        known = []
+        if library is not None:
+            # A second ion beside a fitted peak leaves its residue further out than it lies: the fitted
+            # peak has taken up the part next to it. Towards a fitted peak closer than 1.5 peak widths
+            # the library is therefore searched up to half the way to that peak.
+            gap = float(listed[k] - mass[i])
+            reach = max(tolerance, 0.5 * abs(gap)) if abs(gap) < 1.5 * width[i] else tolerance
+            low, high = (mass[i] - tolerance, mass[i] + reach) if gap > 0 else (mass[i] - reach, mass[i] + tolerance)
+            inside = library.near(0.5 * (low + high), 0.5 * (high - low))
+            known = sorted(((formula, exact, (exact / mass[i] - 1.0) * 1e6) for formula, exact, _ in inside),
+                           key=lambda item: abs(item[2]))[:max_formulas]
         made_up = [item for item in candidate_formulas(mass[i], tolerance / mass[i] * 1e6, extra=extra_elements)
                    if not any(abs(item[1] / other[1] - 1.0) * 1e6 <= 1.0 for other in known)]
         formulas = tuple(known + made_up)[:max_formulas]

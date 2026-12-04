@@ -70,7 +70,8 @@ def proposals(suggestions, reason=""):
     for part in suggestions.split(";"):
         part = part.strip()
         if part.startswith("switched off in the table:"):
-            found += [Change("switch on", name.strip(), reason) for name in part.split(":", 1)[1].split(",") if name.strip()]
+            names = [name.strip().removeprefix("switched off in the table:").strip() for name in part.split(",")]
+            found += [Change("switch on", name, reason) for name in names if name]
         elif not part.startswith("isotope peak of"):
             found += [Change("add", formula, f"{reason} ({ppm} ppm{known})".strip())
                       for formula, ppm, known in re.findall(r"(\S+\+) \(([+-]?\d+) ppm(, library)?\)", part)]
@@ -196,14 +197,17 @@ def find_nearby(name, folder, sha256=None, levels=3):
     return None
 
 
-def new_trial_folder(result_path):
-    """Return a folder for a trial on ``result_path`` that does not exist yet: next to it, numbered."""
+def new_trial_folder(result_path, kind="trial"):
+    """Return a folder for a trial on ``result_path`` that does not exist yet: next to it, numbered.
+
+    ``kind`` is the word in its name: ``<raw name>.trial_1``.
+    """
     result_path = Path(result_path)
     stem = result_path.name.removesuffix(".nc").removesuffix(".fairtof")
     number = 1
-    while (result_path.parent / f"{stem}.trial_{number}").exists():
+    while (result_path.parent / f"{stem}.{kind}_{number}").exists():
         number += 1
-    return result_path.parent / f"{stem}.trial_{number}"
+    return result_path.parent / f"{stem}.{kind}_{number}"
 
 
 def write_trial(settings, changes, folder):
@@ -227,6 +231,11 @@ def write_trial(settings, changes, folder):
         raise ValueError(f"{config.path}: no path of the peak table found in [peak_table]")
     text = (config.text[:line.start()] + f'path = "{TABLE_NAME}"   # trial copy of {config.peak_table.name}'
             + config.text[line.end():])
+    # The trial settings lie in another folder: a library named relative to the settings is named in full.
+    library = re.compile(r"^[ \t]*library[ \t]*=[ \t]*(\[[^\]]*\]|.*)$", flags=re.MULTILINE).search(text, start.end())
+    if library is not None and config.library:
+        paths = ", ".join(f'"{item.resolve().as_posix()}"' for item in config.library)
+        text = text[:library.start()] + f"library = [{paths}]" + text[library.end():]
     trial_settings = folder / SETTINGS_NAME
     trial_settings.write_text(text, encoding="utf-8")
     if load_config(trial_settings).peak_table.resolve() != (folder / TABLE_NAME).resolve():
@@ -253,7 +262,7 @@ def _not_reproduced(result):
     unit = result.unit_mass
     if not unit:
         return float("nan")
-    weight = unit["signal"] * unit["listed"]
+    weight = unit["signal"] * unit["listed"] * ~unit["source"]
     return float(np.sum(weight * unit["share_not_reproduced"]) / np.sum(weight)) if np.sum(weight) > 0 else float("nan")
 
 

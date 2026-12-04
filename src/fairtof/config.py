@@ -16,7 +16,7 @@ from pathlib import Path
 from fairtof.peaklist import EXTRA_ELEMENTS, ion_mass
 
 _ALLOWED = {
-    "instrument": {"name", "reagent_ion", "blanked", "changed"},
+    "instrument": {"name", "reagent_ion", "blanked", "changed", "source_ions"},
     "peak_table": {"path", "mode", "extra_ions", "suggest_elements", "library"},
     "calibration": {"ions", "model", "search_ppm", "block", "select", "min_ions", "max_offset_ppm", "use_peak_list"},
     "peak_shape": {"ions"},
@@ -57,6 +57,7 @@ class Config:
     changed: str | None = None
     suggest_elements: dict = field(default_factory=dict)
     library: tuple = ()
+    source_ions: tuple = ()
 
 
 def load_config(path):
@@ -114,6 +115,15 @@ def load_config(path):
         fail(f"'suggest_elements' in [peak_table]: {sorted(set(elements) - set(EXTRA_ELEMENTS))} cannot be added; "
              f"possible: {sorted(EXTRA_ELEMENTS)}")
 
+    source_ions = get("instrument", "source_ions", [])
+    if not isinstance(source_ions, list) or not all(isinstance(item, str) for item in source_ions):
+        fail("'source_ions' in [instrument] must be a list of ion formulas")
+    for formula in source_ions:
+        try:
+            ion_mass(formula)
+        except ValueError as problem:
+            fail(f"'source_ions' in [instrument]: {problem}")
+
     library = get("peak_table", "library", [])
     library = [library] if isinstance(library, str) else library
     if not isinstance(library, list) or not all(isinstance(item, str) and item for item in library):
@@ -170,4 +180,5 @@ def load_config(path):
         output_directory=directory, review=bool(get("output", "review", True)),
         report=bool(get("output", "report", False)), blanked=blanked, suggest_elements=dict(elements),
         history=bool(get("output", "history", True)), changed=changed, library=library,
+        source_ions=tuple(source_ions),
     )

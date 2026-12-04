@@ -8,6 +8,10 @@ reagent_ion = "H3O+"          # copied into the result files as well; it does no
 # the detector). What is left there is no peak: table rows in these ranges are not fitted, and
 # the checks and the search for unexplained signal pass them over. Each range as [low, high].
 # blanked = [[18.5, 19.5], [36.5, 37.5]]
+# Ions that come from the ion source: reagent ions, their clusters and impurities. They are strong
+# and may have another peak shape than the ions formed in the reaction chamber. The share of the
+# signal that the fit does not reproduce is given for their unit masses apart from all others.
+# source_ions = ["O2+", "NO+", "N2H+", "NH4+"]
 # Date of the last change to the instrument (detector, voltages, inlet). Each file is compared with
 # the files measured before it (see history below); files from before this date are left out of that.
 # changed = 2023-09-01

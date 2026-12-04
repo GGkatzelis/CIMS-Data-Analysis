@@ -1,4 +1,4 @@
-"""Command line: ``fairtof process SETTINGS RAW_FILE...`` and ``fairtof peaks SETTINGS``."""
+"""Command line: ``fairtof process SETTINGS RAW_FILE...``, ``fairtof peaks SETTINGS``, ``fairtof extend RESULT``, ``fairtof view``."""
 
 from __future__ import annotations
 
@@ -69,6 +69,26 @@ def _view(arguments):
     return view(arguments.result)
 
 
+def _extend(arguments):
+    from fairtof.extend import PROPOSAL_NAME, propose
+    from fairtof.trial import _not_reproduced
+
+    if not Path(arguments.result).is_file():
+        raise ValueError(f"no such result file: {arguments.result}")
+    done = propose(arguments.result, arguments.output, arguments.rounds, arguments.settings, arguments.raw)
+    kept, dropped = len(done.kept), len(done.candidates) - len(done.kept)
+    print(f"{kept} peaks proposed, {dropped} tried and not proposed, {len(done.left)} places of left-over signal without a candidate")
+    if kept:
+        print(f"peaks: {len(done.before.names)} -> {len(done.after.names)}; unexplained signal: "
+              f"{sum(u['cps'] for u in done.before.unexplained):.0f} -> {sum(u['cps'] for u in done.after.unexplained):.0f} cps; "
+              f"not reproduced: {_not_reproduced(done.before) * 100:.2f} -> {_not_reproduced(done.after) * 100:.2f} %")
+        print(f"proposed table: {done.table}")
+        print(f"file processed with it: {done.result}")
+    print(f"every candidate with its verdict: {done.folder / PROPOSAL_NAME}")
+    print("The peak table itself is unchanged.")
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="fairtof", description="Process time-of-flight mass spectra to counts per second.")
     parser.add_argument("--version", action="version", version=f"fairtof {fairtof.__version__}")
@@ -90,6 +110,15 @@ def main(argv=None):
     view = commands.add_parser("view", help="look through a processed file in a window (needs PyQt6 and matplotlib)")
     view.add_argument("result", nargs="?", help="result file (.fairtof.nc); without it the window opens empty")
     view.set_defaults(run=_view)
+
+    extend = commands.add_parser("extend", help="propose more peaks for the peak list from the signal a processed file left "
+                                                  "unexplained; the peak table itself is not changed")
+    extend.add_argument("result", help="result file (.fairtof.nc) of the processed file")
+    extend.add_argument("-o", "--output", help="folder for the proposal (default: a new folder next to the result)")
+    extend.add_argument("--rounds", type=int, default=4, help="how often to look again after adding peaks (default 4)")
+    extend.add_argument("--settings", help="settings file of the result, if it is not found near it")
+    extend.add_argument("--raw", help="raw file of the result, if it is not found near it")
+    extend.set_defaults(run=_extend)
 
     arguments = parser.parse_args(argv)
     try:

@@ -123,7 +123,8 @@ def process_file(raw_path, config, output_directory=None, report=None):
             block=config.block, model=config.calibration_model, search_ppm=config.search_ppm,
             half_window=config.half_window, reject_ppm=reject_ppm)
         checks = peak_checks(fit, peak_list.names)
-        evaluation = evaluate(fit, peak_list, isotope_threshold=config.isotope_threshold, blanked=config.blanked)
+        evaluation = evaluate(fit, peak_list, isotope_threshold=config.isotope_threshold, blanked=config.blanked,
+                              source_masses=[ion_mass(ion) for ion in config.source_ions])
         library = read_library(config.library) if config.library and config.review else None
         unexplained = (unexplained_signal(fit, peak_list, extra_elements=config.suggest_elements, blanked=config.blanked,
                                           library=library) if config.review else None)

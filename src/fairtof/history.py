@@ -61,6 +61,8 @@ def summary(fit, evaluation, calibration_ions):
         return float(np.nanpercentile(np.abs(values), 95)) if values is not None and np.any(np.isfinite(values)) else float("nan")
 
     listed = evaluation.unit_listed if len(evaluation.unit_mass) else np.zeros(0, dtype=bool)
+    if evaluation.unit_source is not None:  # the ions from the ion source are summed up apart (see `evaluation.evaluate`)
+        listed = listed & ~evaluation.unit_source
     weight = evaluation.unit_signal[listed]
     not_reproduced = float(np.sum(evaluation.unit_misfit[listed] * weight) / np.sum(weight)) if np.sum(weight) > 0 else float("nan")
     ratios = np.array([p.noise_ratio for p in evaluation.peaks if p.mean_cps >= 1.0])

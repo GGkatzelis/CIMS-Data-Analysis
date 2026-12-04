@@ -1,0 +1,119 @@
+"""Ions from the ion source: their unit masses are summed up apart from those of the compounds measured."""
+import netCDF4
+import numpy as np
+import pytest
+
+from fairtof.config import load_config
+from fairtof.history import summary
+from fairtof.peaklist import ion_mass
+from fairtof.process import process_file
+from fairtof.results import Result
+
+STRONG = ["H3[18O]+", "C2H5O+", "C3H7O+", "C7H9+", "C6H4Cl3+", "C6H4Cl2[37Cl]+"]
+TABLE = """Evaluate;Compound;Formula;m_peak;m_min;m_max;Prim_Ion;Fit_curve;Eval_Type;sensitivity;rate constant;Remarks
+1;Water_21;H3[18O]+;21.022086;0;0;1;M;N;1;1;none
+1;Oxygen_32;O2+;31.989281;0;0;1;M;N;1;1;none
+1;Acetaldehyde_45;C2H5O+;45.033491;0;0;1;M;N;1;1;none
+1;Acetone_59;C3H7O+;59.049141;0;0;1;M;N;1;1;none
+1;Toluene_93;C7H9+;93.069877;0;0;1;M;N;1;1;none
+1;Standard_181;C6H4Cl3+;180.937310;0;0;1;M;N;1;1;none
+1;Standard_183;C6H4Cl2[37Cl]+;182.934360;0;0;1;M;N;1;1;none
+"""
+SETTINGS = '[instrument]\nname = "test"\n{line}\n[peak_table]\npath = "table.csv"\n[calibration]\nmodel = "sqrt"\nblock = 5\n'
+OXYGEN = ion_mass("O2+")
+
+
+@pytest.fixture(scope="module")
+def folder(tmp_path_factory, write_raw_file):
+    folder = tmp_path_factory.mktemp("source")
+    (folder / "table.csv").write_text(TABLE, encoding="latin1")
+    # O2+ with a shoulder of a quarter of its size 0.9 peak widths above it: a peak the fit cannot reproduce
+    write_raw_file(folder / "raw.h5", [(ion_mass(ion), 40000.0) for ion in STRONG]
+                   + [(OXYGEN, 400000.0), (OXYGEN * (1 + 0.9 / 2200.0), 100000.0)])
+    return folder
+
+
+def run(folder, line, out):
+    path = folder / "settings.toml"
+    path.write_text(SETTINGS.format(line=line), encoding="utf-8")
+    return process_file(folder / "raw.h5", load_config(path), out)
+
+
+def fit_checks(done):
+    return [c for c in done.checks if c.step == "Peak fit"]
+
+
+def test_without_the_setting_the_shoulder_of_the_source_ion_decides_the_number(folder, tmp_path):
+    done = run(folder, "", tmp_path)
+    share = fit_checks(done)[0]
+    assert "ion source" not in share.question and share.passed is False
+    assert len(fit_checks(done)) == 2
+    with netCDF4.Dataset(done.result) as data:
+        assert "unit_mass_source_ion" not in data.variables
+    assert not Result.open(done.result).unit_mass["source"].any()
+
+
+def test_with_the_setting_the_source_ions_are_summed_up_apart(folder, tmp_path):
+    before = run(folder, "", tmp_path / "before")
+    done = run(folder, 'source_ions = ["O2+", "H3O+"]', tmp_path / "with")   # H3O+ is not in the data: no unit mass, no harm
+    share, poor, apart = fit_checks(done)
+    assert "those of the ions from the ion source apart" in share.question and share.passed is True
+    assert float(share.result.rstrip(" %")) < 1.0
+    assert "m/z 32)" in apart.question and apart.limit == "for information" and apart.passed is True
+    assert float(apart.result.split(" %")[0]) > 10.0
+    assert float(fit_checks(before)[0].result.rstrip(" %")) > 5.0     # the number that mixed the two
+    unit = Result.open(done.result).unit_mass
+    assert list(unit["mass"][unit["source"]]) == [32.0]
+    assert unit["listed"][unit["source"]].all()
+    assert int(poor.result) == int(fit_checks(before)[1].result) - 1   # m/z 32 no longer counts among the poor ones
+    # nothing else in the result changes
+    with netCDF4.Dataset(done.result) as new, netCDF4.Dataset(before.result) as old:
+        for name in ("cps", "unit_mass_share_not_reproduced", "unit_mass_signal", "unexplained_mass"):
+            assert np.array_equal(np.asarray(new[name][:]), np.asarray(old[name][:]), equal_nan=True), name
+
+
+def test_the_unit_mass_of_a_source_ion_is_one_whole_number_wide(folder, tmp_path):
+    done = run(folder, 'source_ions = ["C3H7O+"]', tmp_path)           # acetone, m/z 59.049: only m/z 59
+    unit = Result.open(done.result).unit_mass
+    assert list(unit["mass"][unit["source"]]) == [59.0]
+
+
+def test_the_history_follows_the_number_of_the_compounds(folder, tmp_path):
+    import fairtof.history as history
+    numbers = {}
+    original = history.summary
+
+    def keep(fit, evaluation, ions):
+        numbers[evaluation.unit_source is not None] = original(fit, evaluation, ions)
+        return numbers[evaluation.unit_source is not None]
+
+    import fairtof.process as process
+    old = process.summary
+    process.summary = keep
+    try:
+        run(folder, "", tmp_path / "a")
+        run(folder, 'source_ions = ["O2+"]', tmp_path / "b")
+    finally:
+        process.summary = old
+    assert summary is original
+    differing = [key for key in numbers[True] if numbers[True][key] != numbers[False][key]]
+    assert len(differing) == 1 and numbers[True][differing[0]] < 0.2 * numbers[False][differing[0]]
+
+
+@pytest.mark.parametrize("line, message", [
+    ('source_ions = "O2+"', "must be a list of ion formulas"),
+    ("source_ions = [32]", "must be a list of ion formulas"),
+    ('source_ions = ["O2"]', "must end in"),
+    ('source_ions = ["Xx+"]', "unknown element"),
+])
+def test_a_wrong_setting_is_refused_with_the_reason(folder, line, message):
+    path = folder / "wrong.toml"
+    path.write_text(SETTINGS.format(line=line), encoding="utf-8")
+    with pytest.raises(ValueError, match=message):
+        load_config(path)
+
+
+def test_ions_in_a_blanked_range_may_be_named(folder):
+    path = folder / "blanked.toml"
+    path.write_text(SETTINGS.format(line='blanked = [[18.5, 19.5]]\nsource_ions = ["H3O+", "O2+"]'), encoding="utf-8")
+    assert load_config(path).source_ions == ("H3O+", "O2+")

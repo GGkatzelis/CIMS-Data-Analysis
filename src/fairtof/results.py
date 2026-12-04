@@ -75,7 +75,8 @@ class Result:
         the ions used and their mass errors per block in ppm (with them in the fit, and left out of it).
     candidates : list of dicts, one per ion that was offered as calibration ion.
     baseline_mass, baseline : baseline per block at fixed m/z, in ions per bin and spectrum.
-    unit_mass : dict of arrays "mass", "signal", "share_not_reproduced", "listed".
+    unit_mass : dict of arrays "mass", "signal", "share_not_reproduced", "listed", "source"
+        (the last: an ion from the ion source lies there, see the setting ``source_ions``).
     unexplained : list of dicts "mass", "cps", "uncertainty", "suggestions".
     shape : the `peakshape.PeakShapeModel` of the fit.
     instrument : dict of the instrument channels recorded with the spectra.
@@ -140,6 +141,8 @@ class Result:
                 self.unit_mass = dict(mass=numbers("unit_mass"), signal=numbers("unit_mass_signal"),
                                       share_not_reproduced=numbers("unit_mass_share_not_reproduced"),
                                       listed=numbers("unit_mass_listed") > 0)
+                self.unit_mass["source"] = (numbers("unit_mass_source_ion") > 0 if "unit_mass_source_ion" in names
+                                            else np.zeros(len(self.unit_mass["mass"]), dtype=bool))
             self.unexplained = []
             if "unexplained_mass" in names:
                 self.unexplained = [dict(mass=float(m), cps=float(c), uncertainty=float(s), suggestions=t) for m, c, s, t in zip(

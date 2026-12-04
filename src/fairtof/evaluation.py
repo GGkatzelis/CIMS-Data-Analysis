@@ -101,6 +101,7 @@ class Evaluation:
     unit_mass, unit_signal, unit_misfit, unit_leftover, unit_listed : per whole-number
         m/z with significant signal: the signal (cps), the shares the fit does not
         reproduce, and whether the peak list has a peak there at all.
+    unit_source : per the same m/z, whether an ion from the ion source lies there (None: none named).
     node_mass, node_baseline, node_excess, node_expected, node_clean : per baseline
         window: m/z, baseline (cps per bin), relative difference between the mean
         signal and the baseline, the scatter of that difference expected from
@@ -128,6 +129,7 @@ class Evaluation:
     isotope_ratios: list
     checks: list
     leave_one_out_ppm: np.ndarray | None = None
+    unit_source: np.ndarray | None = None
 
 
 class _Sums:
@@ -196,7 +198,8 @@ def isotope_ratios(fit, peak_list, significance=10.0):
     return ratios
 
 
-def evaluate(fit, peak_list, min_cps=5.0, min_separation=3.0, exclude_ppm=1.0, isotope_threshold=1e-4, blanked=()):
+def evaluate(fit, peak_list, min_cps=5.0, min_separation=3.0, exclude_ppm=1.0, isotope_threshold=1e-4, blanked=(),
+             source_masses=()):
     """Evaluate a `fit.FileFit` made with ``peak_list``; return an `Evaluation`.
 
     Position and width are measured for "independent" peaks: file average of at
@@ -206,6 +209,11 @@ def evaluate(fit, peak_list, min_cps=5.0, min_separation=3.0, exclude_ppm=1.0, i
     is missing from the peak list is not excluded: it shows as a mass error.
     Unit masses within the m/z ranges ``blanked`` (pairs of low, high) are left out:
     there the instrument suppresses the signal and nothing is to be reproduced.
+    ``source_masses`` are the m/z of ions that come from the ion source (reagent ions,
+    their clusters, impurities such as O2+ and NO+). Their unit masses are evaluated
+    like all others but summed up in a check of their own: these ions are strong and
+    may have another peak shape than the ions formed in the reaction chamber, and
+    would otherwise decide the number that is meant for the compounds measured.
     """
     cal, shape_model, sums = fit.calibration, fit.peak_shape.model, _Sums(fit)
     masses, names = fit.masses, peak_list.names
@@ -247,6 +255,8 @@ def evaluate(fit, peak_list, min_cps=5.0, min_separation=3.0, exclude_ppm=1.0, i
     unit_signal, unit_misfit, unit_leftover, _ = sums.quality(cal.bin(nominal - 0.2), cal.bin(nominal + DEFAULT_WINDOW[0]))
     keep = np.isfinite(unit_misfit)
     listed = np.array([np.any((masses >= m - 0.2) & (masses < m + DEFAULT_WINDOW[0])) for m in nominal], dtype=bool)
+    source_masses = np.asarray(list(source_masses), dtype=float)
+    source = np.array([np.any((source_masses >= m - 0.2) & (source_masses < m + DEFAULT_WINDOW[0])) for m in nominal], dtype=bool)
 
     # Baseline windows: mean signal against baseline; only windows without fitted peaks are a fair test.
     low, high = sums.edges(cal.bin(fit.baseline_masses - np.mean(DEFAULT_WINDOW) + DEFAULT_WINDOW[0]),
@@ -265,7 +275,7 @@ def evaluate(fit, peak_list, min_cps=5.0, min_separation=3.0, exclude_ppm=1.0, i
     ratios = isotope_ratios(fit, peak_list)
     result = Evaluation(peaks, nominal[keep], unit_signal[keep] * fit.counts_to_cps, unit_misfit[keep], unit_leftover[keep], listed[keep],
                         fit.baseline_masses, baseline_sum / width * fit.counts_to_cps, excess, expected, clean, change,
-                        ratios, [], calibration_leave_one_out(fit))
+                        ratios, [], calibration_leave_one_out(fit), source[keep] if len(source_masses) else None)
     result.checks.extend(_checks(fit, result, result.leave_one_out_ppm))
     return result
 
@@ -340,17 +350,25 @@ def _checks(fit, ev, left_out=None):
         largest = ", ".join(f"{m:.0f}" for m in ev.unit_mass[missing][np.argsort(-ev.unit_signal[missing])][:6])
         add("Peak list", "How much of the signal lies at unit masses without any peak in the list?", share,
             f"{share * 100:.1f} % of the signal" + (f"; largest at m/z {largest}" if largest else ""), "for information", True)
-    have = ev.unit_listed if len(ev.unit_mass) else np.zeros(0, dtype=bool)
+    listed = ev.unit_listed if len(ev.unit_mass) else np.zeros(0, dtype=bool)
+    source = ev.unit_source if ev.unit_source is not None else np.zeros(len(listed), dtype=bool)
+    have, apart = listed & ~source, listed & source
     if have.any():
         share = float(np.sum(ev.unit_misfit[have] * ev.unit_signal[have]) / np.sum(ev.unit_signal[have]))
         limit = LIMITS["misfit"]
-        add("Peak fit", "How much of the signal at unit masses with listed peaks does the fit not reproduce (signal-weighted)?", share,
+        where = "at unit masses with listed peaks" + (", those of the ions from the ion source apart," if ev.unit_source is not None else "")
+        add("Peak fit", f"How much of the signal {where} does the fit not reproduce (signal-weighted)?", share,
             f"{share * 100:.1f} %", f"{limit * 100:g} %", share <= limit)
         poor = ev.unit_mass[have & (ev.unit_misfit > 2 * limit)]
         add("Peak fit", f"At how many of these {int(have.sum())} unit masses is more than {2 * limit * 100:g} % not reproduced?",
             len(poor), f"{len(poor)}", "for information", True)
     else:
         add("Peak fit", "How much of the signal does the fit not reproduce?", np.nan, "", "", None)
+    if apart.any():
+        share = float(np.sum(ev.unit_misfit[apart] * ev.unit_signal[apart]) / np.sum(ev.unit_signal[apart]))
+        places = ", ".join(f"{m:.0f}" for m in ev.unit_mass[apart])
+        add("Peak fit", f"And at the unit masses of the ions from the ion source (m/z {places})?", share,
+            f"{share * 100:.1f} % of {np.sum(ev.unit_signal[apart]):.0f} cps", "for information", True)
 
     clean = ev.node_clean & np.isfinite(ev.node_excess)
     if clean.sum() >= 3:

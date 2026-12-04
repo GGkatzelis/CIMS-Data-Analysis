@@ -345,9 +345,10 @@ class Viewer(QMainWindow):
         unit = self.result.unit_mass
         rows = []
         if unit:
-            for mass, signal, share, listed in zip(unit["mass"], unit["signal"], unit["share_not_reproduced"], unit["listed"]):
+            for mass, signal, share, listed, source in zip(unit["mass"], unit["signal"], unit["share_not_reproduced"], unit["listed"],
+                                                           unit["source"]):
                 rows.append([number_cell(mass, ".0f"), number_cell(signal, ".4g"), number_cell(100 * share, ".1f"),
-                             "yes" if listed else "no"])
+                             ("ion source" if source else "yes") if listed else "no"])
         else:  # an older file: the unit masses of the fitted peaks
             rows = [[number_cell(m, ".0f"), "", "", "yes"] for m in sorted({int(np.floor(m + 0.3)) for m in self.result.masses})]
         fill(self.unit_table, ["m/z", "ions per second", "not reproduced, %", "in the peak list"], rows)
