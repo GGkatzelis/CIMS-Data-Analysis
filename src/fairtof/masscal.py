@@ -297,6 +297,27 @@ def coarse_calibration(raw, masses, search_ppm, block=10, n_blocks=12, agree_ppm
         used[np.flatnonzero(used)[int(np.argmax(off))]] = False
 
 
+def _clean_resolution(masses, resolution, passed):
+    """Resolution a clean peak has at each of ``masses``, judged from the candidates that ``passed``.
+
+    Resolution may rise with mass (seen: 4800 at m/z 18, 7200 at 36, 8900 above 100), so the
+    candidates are compared with a line in ln(m/z) and not with one number. A second peak
+    underneath only ever widens a peak, so the clean peaks are the narrow ones: the line is laid
+    through the middle of the candidates (median of the slopes between all pairs) and then raised
+    to the 75th percentile of what they have above or below it. With fewer than four candidates,
+    or all at nearly one mass, the line is level.
+    """
+    x, y = np.log(masses[passed]), resolution[passed]
+    slope = 0.0
+    if len(x) >= 4 and np.ptp(x) > 0.5:
+        i, j = np.triu_indices(len(x), 1)
+        apart = np.abs(x[i] - x[j]) > 0.1
+        if apart.any():
+            slope = float(np.median((y[i] - y[j])[apart] / (x[i] - x[j])[apart]))
+    level = np.percentile(y - slope * x, 75)
+    return level + slope * np.log(masses)
+
+
 def select_calibrants(raw, masses, block=10, model="power", search_ppm=300.0, n_blocks=12, min_found=0.9,
                       min_ions=5000.0, width_range=(0.85, 1.2), max_offset_ppm=5.0, max_scatter_ppm=5.0):
     """Test candidate calibration ions on a raw file and say which qualify.
@@ -306,9 +327,10 @@ def select_calibrants(raw, masses, block=10, model="power", search_ppm=300.0, n_
 
     * a peak is found in at least ``min_found`` of the blocks,
     * it holds at least ``min_ions`` ions per block (fewer give a noisy position),
-    * its resolution is within ``width_range`` times the typical resolution of the
-      clean candidates (the 75th percentile of those that passed so far; wider: a
-      second peak underneath; narrower: no real peak),
+    * its resolution is within ``width_range`` times the resolution of the clean
+      candidates at its mass (a line in ln(m/z) through those that passed so far,
+      raised to their 75th percentile; wider: a second peak underneath; narrower:
+      no real peak),
     * it lies within ``max_offset_ppm`` of the mass axis that the qualifying ions
       define together, and this distance scatters by less than ``max_scatter_ppm``
       from block to block.
@@ -349,14 +371,12 @@ def select_calibrants(raw, masses, block=10, model="power", search_ppm=300.0, n_
             remark[k] = f"too weak: {typical_ions[k]:.0f} ions per block"
     passed = np.array([not text for text in remark])
     if passed.any():
-        # A second peak underneath only ever widens a peak, so the clean peaks are the narrow ones:
-        # the reference is taken from the upper part of the resolutions, not from their middle.
-        reference = np.percentile(resolution[passed], 75)
+        reference = _clean_resolution(masses, resolution, passed)
         for k in np.flatnonzero(passed):
-            ratio = resolution[k] / reference
+            ratio = resolution[k] / reference[k]
             if not width_range[0] <= ratio <= width_range[1]:
                 remark[k] = (f"peak too {'wide' if ratio < 1 else 'narrow'}: resolution {resolution[k]:.0f}, "
-                             f"others {reference:.0f}")
+                             f"others {reference[k]:.0f}")
         passed = np.array([not text for text in remark])
     if passed.sum() < needed:
         raise ValueError(f"only {int(passed.sum())} calibration ions are present, strong and of normal width; "

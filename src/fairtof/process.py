@@ -120,7 +120,7 @@ def process_file(raw_path, config, output_directory=None, report=None):
     listed = len(config.calibration_ions)  # the first candidates are those named in the settings
     shape_masses = np.array([ion_mass(ion) for ion in config.shape_ions])
     with open_raw(raw_path, config) as raw:
-        calibration_ions, selection, reject_ppm = tuple(names), None, None
+        calibration_ions, selection, reject_ppm, own_shape, pooled = tuple(names), None, None, (), False
         if config.select_calibrants:
             selection = select_calibrants(raw, masses, config.block, config.calibration_model, config.search_ppm,
                                           min_ions=config.min_ions, max_offset_ppm=config.max_offset_ppm)
@@ -132,6 +132,18 @@ def process_file(raw_path, config, output_directory=None, report=None):
             else:  # the ions used; those named in the settings if any of them is, because they were chosen as clean
                 named = masses[:listed][selection.used[:listed]]
                 shape_masses = named if len(named) else masses[selection.used]
+            # Ions named to keep their own shape (settings, [peak_shape] own) do so if they are present and strong,
+            # whatever their width, and lend their shape to no other peak.
+            apart = np.array([ion_mass(ion) for ion in config.own_shape_ions])
+            is_apart = np.array([np.any(np.isclose(apart, m, rtol=1e-7)) for m in masses], dtype=bool)
+            own_shape = masses[is_apart & (selection.found >= 0.9) & (selection.ions >= config.min_ions)]
+            others = np.array([m for m in shape_masses if not np.any(np.isclose(apart, m, rtol=1e-7))])
+            if len(others) == 0 and len(own_shape):
+                # Every shape ion named keeps its shape to itself: the other ions used give the shape of the rest. They
+                # were not chosen as free of neighbours, so one shape is taken as the median over all of them.
+                others = masses[selection.used & ~is_apart]
+                pooled = len(others) >= 2
+            shape_masses = others if len(others) else shape_masses
             if len(shape_masses) == 0:
                 raise ValueError("none of the peak-shape ions is present, strong and of normal width in this file")
         calibration_masses = masses if selection is None else masses[selection.used]
@@ -140,7 +152,7 @@ def process_file(raw_path, config, output_directory=None, report=None):
             raw, peak_list.masses, calibration_masses, shape_masses=shape_masses,
             isotope_peaks=satellites, tied=tied,
             block=config.block, model=config.calibration_model, search_ppm=config.search_ppm,
-            half_window=config.half_window, reject_ppm=reject_ppm)
+            half_window=config.half_window, reject_ppm=reject_ppm, own_shape_masses=own_shape, pooled_shape=pooled)
         review = config.review_limits
         checks = peak_checks(fit, peak_list.names, review["detection"], review["max_inflation"], review["follow_correlation"],
                              review["follow_distance"])

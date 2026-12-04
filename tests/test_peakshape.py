@@ -104,3 +104,33 @@ def test_measure_peak_shape_builds_the_model_from_the_chosen_ions():
     assert result.model.resolution(MASSES[0]) == pytest.approx(true_resolution(MASSES[0]), rel=0.02)
     with pytest.raises(ValueError):
         measure_peak_shape(raw, MASSES, shape_masses=[100.0], model="sqrt")
+
+
+class CrowdedRaw(FakeRaw):
+    """A source ion of half the resolution, and every other peak with a neighbour, each at another distance."""
+    SOURCE = 36.04439
+
+    def spectra(self, start, stop):
+        out = []
+        for i in range(start, stop):
+            peaks = [(m, 3e4) for m in MASSES] + [(m * (1 + d / true_resolution(m)), 1.2e4) for d, m in zip((-4.2, -2.6, 2.0, 3.4, 4.8), MASSES)]
+            out.append(synthetic_spectrum(N, CAL.p1, CAL.p2, peaks, true_resolution, rng=np.random.default_rng(i))
+                       + synthetic_spectrum(N, CAL.p1, CAL.p2, [(self.SOURCE, 3e6)], 0.5 * true_resolution(self.SOURCE)))
+        return np.array(out)
+
+
+def test_an_ion_keeps_its_own_shape_and_the_others_share_one_that_neighbours_do_not_spoil():
+    raw, source = CrowdedRaw(), CrowdedRaw.SOURCE
+    masses = np.sort(np.append(MASSES, source))
+    result = measure_peak_shape(raw, masses, block=10, own_masses=[source], pooled=True)
+    model = result.model
+    assert list(model.own) == [source] and source not in model.masses.tolist()
+    assert float(model.resolution(source)) == pytest.approx(0.5 * true_resolution(source), rel=0.03)
+    assert float(model.resolution(100.0)) == pytest.approx(true_resolution(100.0), rel=0.03)   # not pulled down by the source ion
+    pooled = model.shape(100.0)
+    assert np.allclose(model.shape(30.0).values, pooled.values, rtol=0, atol=1e-12)   # one shape at all masses
+    assert np.abs(pooled.values - GAUSSIAN).max() < 0.03                           # the neighbours dropped out of the median
+    single = measure_peak_shape(raw, masses, block=10, own_masses=[source]).model  # per ion: each keeps its neighbour
+    assert max(np.abs(single.shape(m).values - GAUSSIAN).max() for m in MASSES) > 0.2
+    alone = measure_peak_shape(raw, masses, shape_masses=[source], block=10, own_masses=[source]).model
+    assert alone.masses.tolist() == [source]                                       # no other shape ion: it serves for all

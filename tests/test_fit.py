@@ -153,3 +153,25 @@ def test_fit_file_ties_a_listed_isotope_peak_to_its_main_peak():
     assert result.cps[:, 1].mean() == pytest.approx(300.0 / 30.0, rel=0.05)  # the free peaks are as before
     with pytest.raises(ValueError, match="fitted freely"):
         fit_file(raw, masses, [m for m, _ in FakeRaw.CALIBRANTS], model="sqrt", tied=[None, None, (3, 0.5), (0, 0.2)])
+
+
+# ── Ions that keep their own shape (ions from the ion source) ───────────────────
+
+def test_an_ion_with_its_own_shape_and_its_isotope_peak_are_fitted_with_it():
+    # Found on real data: reagent ions twice as wide in the tails as the other peaks. Fitted with the
+    # shape of the other peaks, or the others with theirs, the areas were 10 to 15 % off.
+    source, other = 54.05495, 104.10699
+    isotope = (source + 1.9958, 0.004)
+    wide = PeakShape(DEFAULT_GRID, np.exp(-4.0 * np.log(2.0) * DEFAULT_GRID**2), np.zeros_like(DEFAULT_GRID), 1)
+    data = (synthetic_spectrum(N, CAL.p1, CAL.p2, [(source, 2e6), (isotope[0], 0.004 * 2e6)], 1100.0)   # half the resolution
+            + spectrum([(other, 4000.0)]))
+    model = PeakShapeModel([100.0], [GAUSSIAN], [2200.0], own={source: (wide, 1100.0)})
+    assert model.shape(source) is wide and model.shape(source * (1 + 1e-6)) is not wide
+    assert model.resolution(np.array([source, other])) == pytest.approx([1100.0, 2200.0])
+    assert float(model.resolution(source)) == 1100.0 and float(SHAPE.resolution(source)) == 2200.0
+    tied = PeakFitter([source, other], CAL, model, N, isotope_peaks=[[isotope], []])
+    areas, _ = tied.fit(data)
+    assert areas[0] == pytest.approx([2e6, 4000.0], rel=2e-3)
+    assert np.abs(tied.model(areas[0]) - data).max() < 0.005 * data.max()          # the isotope peak has the width of its ion
+    plain, _ = PeakFitter([source, other], CAL, SHAPE, N, isotope_peaks=[[isotope], []]).fit(data)
+    assert abs(plain[0, 0] / 2e6 - 1) > 0.1                                        # one shape for all: far off

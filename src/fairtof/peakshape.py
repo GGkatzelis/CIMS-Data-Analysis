@@ -24,7 +24,7 @@ from functools import cached_property
 import numpy as np
 
 from fairtof.baseline import measure_baseline
-from fairtof.masscal import calibrate_spectrum, Calibration
+from fairtof.masscal import Calibration, calibrate_spectrum, peak_position
 
 GAUSSIAN_AREA_PER_HEIGHT = np.sqrt(np.pi / np.log(2.0)) / 2.0  # 1.0645, in units of FWHM
 
@@ -122,9 +122,14 @@ class PeakShapeModel:
     masses : m/z of the shape ions.
     shapes : one `PeakShape` per ion, all on the same grid.
     resolutions : m/z / FWHM of each ion.
+    own : ions that keep the shape and resolution measured on themselves, as
+        {m/z: (PeakShape, resolution)}. Meant for the ions from the ion source: they can be
+        wider and have longer tails than the ions formed in the reaction chamber, so their
+        shape must not be given to other peaks, nor that of other peaks to them. Only a peak
+        at exactly such an m/z gets it, and in the fit its isotope peaks (`fit.PeakFitter`).
     """
 
-    def __init__(self, masses, shapes, resolutions):
+    def __init__(self, masses, shapes, resolutions, own=None):
         masses = np.asarray(masses, dtype=float)
         if len(masses) == 0:
             raise ValueError("need at least one shape ion")
@@ -138,14 +143,29 @@ class PeakShapeModel:
         self._log_masses = np.log(self.masses)
         self._values = np.array([s.values for s in self.shapes])
         self._cache = {}
+        self.own = dict(own or {})
+        self._own_masses = np.array(sorted(self.own), dtype=float)
+
+    def _own(self, mass):
+        """The m/z among ``own`` that ``mass`` is, or None."""
+        for known in self._own_masses:
+            if abs(mass - known) <= 1e-7 * known:
+                return known
+        return None
 
     def resolution(self, mass):
         """Return m/z / FWHM at ``mass`` (a number or an array)."""
-        return np.interp(np.log(np.asarray(mass, dtype=float)), self._log_masses, self.resolutions)
+        mass = np.asarray(mass, dtype=float)
+        out = np.interp(np.log(mass), self._log_masses, self.resolutions)
+        for known in self._own_masses:
+            out = np.where(np.abs(mass - known) <= 1e-7 * known, self.own[known][1], out)
+        return out
 
     def shape(self, mass):
         """Return the `PeakShape` at ``mass`` (a single number)."""
         mass = float(mass)
+        if self._own(mass) is not None:
+            return self.own[self._own(mass)][0]
         if mass not in self._cache:
             position = np.interp(np.log(mass), self._log_masses, np.arange(len(self.masses)))
             below = min(int(position), len(self.masses) - 1)
@@ -204,7 +224,8 @@ class PeakShapeResult:
     resolution: ResolutionModel
 
 
-def measure_peak_shape(raw, masses, shape_masses=None, block=10, model="power", search_ppm=300.0, grid=DEFAULT_GRID):
+def measure_peak_shape(raw, masses, shape_masses=None, block=10, model="power", search_ppm=300.0, grid=DEFAULT_GRID,
+                       own_masses=(), pooled=False, calibrant_masses=None):
     """Measure peak shape and resolution from isolated peaks of a raw file.
 
     ``masses`` are the m/z of strong, isolated, unsaturated peaks, normally the mass
@@ -212,20 +233,38 @@ def measure_peak_shape(raw, masses, shape_masses=None, block=10, model="power", 
     and the shape and resolution of every one is measured. ``shape_masses`` names
     those of them that make up the `PeakShapeModel` (default: all). Leave out an ion
     whose peak has a close neighbour; `PeakShapeModel.leave_one_out` shows such cases.
+    ``own_masses`` names ions of ``masses`` that keep their own shape and resolution
+    (see `PeakShapeModel`); they take no part in the shape of the other peaks unless
+    no other shape ion was located. With ``pooled`` the other peaks get one shape, the
+    median over all profiles of the shape ions, and a resolution that is a line in
+    ln(m/z) through the narrow ones among them: for a crowded spectrum, where no peak
+    is free of neighbours. A neighbour sits at another place beside every peak and so
+    drops out of the median, as it would not from the shape of one ion.
+    ``calibrant_masses`` names those of ``masses`` that give the mass axis of each
+    block (default: all); the others are looked for on that axis. The shape of an ion
+    of ``own_masses`` is taken around the place of its m/z on that axis, not around
+    the middle of its peak: the fit puts it there, and such a peak may sit beside it.
     """
     masses = np.asarray(masses, dtype=float)
     first_guess = Calibration(*raw.instrument_calibration())
     profiles = [[] for _ in masses]
     resolutions = [[] for _ in masses]
+    is_own = np.array([np.any(np.isclose(np.asarray(own_masses, dtype=float), m, rtol=1e-7)) for m in masses], dtype=bool)
     for start in range(0, raw.n_spectra, block):
         mean = raw.spectra(start, min(start + block, raw.n_spectra)).mean(axis=0, dtype=float)
-        result = calibrate_spectrum(mean, masses, first_guess, model, search_ppm)
-        cal = result.calibration
+        if calibrant_masses is None:
+            result = calibrate_spectrum(mean, masses, first_guess, model, search_ppm)
+            cal, located = result.calibration, zip(result.bins, result.fwhm_bins)
+        else:
+            cal = calibrate_spectrum(mean, np.asarray(calibrant_masses, dtype=float), first_guess, model, search_ppm).calibration
+            reach = cal.bin(masses * (1.0 + search_ppm * 1e-6)) - cal.bin(masses)
+            located = [peak_position(mean, at, within) for at, within in zip(cal.bin(masses), reach)]
         mean = mean - measure_baseline(mean, cal).spectrum(len(mean))
-        for i, (position, fwhm) in enumerate(zip(result.bins, result.fwhm_bins)):
+        for i, (position, fwhm) in enumerate(located):
             if not np.isfinite(position):
                 continue
-            profiles[i].append(peak_profile(mean, position, fwhm, grid))
+            centre = cal.bin(masses[i]) if is_own[i] else position
+            profiles[i].append(peak_profile(mean, centre, fwhm, grid))
             width = cal.mass(position + fwhm / 2.0) - cal.mass(position - fwhm / 2.0)
             resolutions[i].append(masses[i] / width)
     per_ion = [combine_profiles(p, grid) if p else None for p in profiles]
@@ -237,6 +276,20 @@ def measure_peak_shape(raw, masses, shape_masses=None, block=10, model="power", 
         raise ValueError("every shape ion must also be listed in masses")
     found = [i for i, shape in enumerate(per_ion)
              if shape is not None and np.any(np.isclose(wanted, masses[i], rtol=1e-7))]
-    shape_model = PeakShapeModel(masses[found], [per_ion[i] for i in found], median[found])
+    own = {float(masses[i]): (per_ion[i], float(median[i])) for i in np.flatnonzero(is_own) if per_ion[i] is not None}
+    general = [i for i in found if not is_own[i]] or found
+    found = general
+    if pooled and len(found) >= 2:
+        from fairtof.masscal import _clean_resolution
+
+        pool = combine_profiles([profile for i in found for profile in profiles[i]], grid)
+        ends = np.array([masses[found].min(), masses[found].max()])
+        chosen = np.zeros(len(masses), dtype=bool)
+        chosen[found] = True
+        line = _clean_resolution(np.concatenate([masses, ends]), np.concatenate([median, [np.nan, np.nan]]),
+                                 np.concatenate([chosen, [False, False]]))[-2:]
+        shape_model = PeakShapeModel(ends, [pool, pool], line, own)
+    else:
+        shape_model = PeakShapeModel(masses[found], [per_ion[i] for i in found], median[found], own)
     return PeakShapeResult(shape_model, combine_profiles(everything, grid), per_ion, median, scatter,
                            fit_resolution(masses, median))

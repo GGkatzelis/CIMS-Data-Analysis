@@ -77,6 +77,12 @@ block = 10                    # spectra averaged for calibration and baseline
 [peak_shape]
 # Ions that define peak shape and width; they must be among the calibration ions
 # above. Those that are present, strong and of normal width in a file are used.
+# Ions whose peak is unlike the others, typically the reagent ions and their clusters where they
+# are very strong: wider, with long tails. Each keeps the shape and width measured on itself (and so
+# do its isotope peaks) and lends them to no other peak. They must be among the calibration ions.
+# If every shape ion is named here, the other peaks get one shape: the median over all other
+# calibration ions used, so that the neighbours these may have drop out.
+# own = ["H3[18O]+"]
 # Without this line the calibration ions used in the file are taken.
 ions = ["H3[18O]+", "H5[18O]O+", "C2H5O2+", "C6H4Cl3+", "C6H4Cl2[37Cl]+", "C6H4Cl[37Cl]2+"]
 

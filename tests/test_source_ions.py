@@ -117,3 +117,31 @@ def test_ions_in_a_blanked_range_may_be_named(folder):
     path = folder / "blanked.toml"
     path.write_text(SETTINGS.format(line='blanked = [[18.5, 19.5]]\nsource_ions = ["H3O+", "O2+"]'), encoding="utf-8")
     assert load_config(path).source_ions == ("H3O+", "O2+")
+
+
+# ── Ions that keep their own shape ([peak_shape] own) ──────────────────────────────
+
+def test_an_ion_named_to_keep_its_own_shape_is_fitted_with_it_and_the_others_are_not(folder, tmp_path):
+    # O2+ with its shoulder: no other peak looks like it. As a calibration ion named under 'own' it is fitted
+    # with the shape measured on itself, so its unit mass is reproduced; the other peaks keep their areas.
+    own = SETTINGS.format(line="") + 'ions = ["O2+", "H3[18O]+", "C3H7O+", "C7H9+", "C6H4Cl3+"]\n[peak_shape]\nown = ["O2+"]\n'
+    (folder / "own.toml").write_text(own, encoding="utf-8")
+    plain = SETTINGS.format(line="") + 'ions = ["O2+", "H3[18O]+", "C3H7O+", "C7H9+", "C6H4Cl3+"]\n'
+    (folder / "plain.toml").write_text(plain, encoding="utf-8")
+    after = Result.open(process_file(folder / "raw.h5", load_config(folder / "own.toml"), tmp_path / "own").result)
+    before = Result.open(process_file(folder / "raw.h5", load_config(folder / "plain.toml"), tmp_path / "plain").result)
+    k = after.names.index("Oxygen_32")
+    at = lambda result: float(result.unit_mass["share_not_reproduced"][list(result.unit_mass["mass"]).index(32.0)])
+    assert at(before) > 0.1 and at(after) < 0.02
+    truth = 500000.0 / 30.0                                          # peak and shoulder together, ions per second
+    assert np.nanmean(after.cps[:, k]) == pytest.approx(truth, rel=0.01)
+    assert abs(np.nanmean(before.cps[:, k]) / truth - 1) > 0.03
+    others = [i for i in range(len(after.names)) if i != k]
+    assert np.nanmean(after.cps[:, others], axis=0) == pytest.approx(np.nanmean(before.cps[:, others], axis=0), rel=0.01)
+
+
+def test_an_ion_to_keep_its_own_shape_must_be_a_calibration_ion(folder):
+    text = SETTINGS.format(line="") + 'ions = ["H3[18O]+", "C3H7O+", "C7H9+"]\n[peak_shape]\nown = ["O2+"]\n'
+    (folder / "bad.toml").write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match="'own' in \[peak_shape\]"):
+        load_config(folder / "bad.toml")

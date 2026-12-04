@@ -113,13 +113,15 @@ class PeakFitter:
             sat_mass = np.array([m for m, _ in satellites])
             if np.any(sat_mass <= self.masses[k]):
                 raise ValueError(f"isotope peaks must be heavier than their main peak at {self.masses[k]}")
-            sat_pos, sat_fwhm, sat_low, sat_high = self._place(sat_mass)
+            # An ion that keeps its own shape and width gives them to its isotope peaks: they are the same ion.
+            like = self.masses[k] if getattr(self._peak_shape, "own", None) and self._peak_shape._own(float(self.masses[k])) is not None else None
+            sat_pos, sat_fwhm, sat_low, sat_high = self._place(sat_mass, like)
             own, column = group_of[k]
             for (mass, ratio), pos, width, lo, hi in zip(satellites, sat_pos, sat_fwhm, sat_low, sat_high):
                 lo, hi = max(lo, 0), min(hi, n_samples)
                 if hi <= lo:
                     continue
-                values = ratio * self._unit_peak(mass, pos, width, lo, hi)
+                values = ratio * self._unit_peak(mass, pos, width, lo, hi, like)
                 group = self._groups[own]
                 a, b = max(lo, group["first"]), min(hi, group["last"])
                 pieces = [(lo, hi)]
@@ -149,18 +151,21 @@ class PeakFitter:
                 pieces[row, at : at + len(values)] = values
             group["tied_pieces"] = pieces
 
-    def _place(self, masses):
-        """Return position, FWHM (both in bins) and the first and last+1 bin of the fit window of peaks."""
+    def _place(self, masses, like=None):
+        """Return position, FWHM (both in bins) and the first and last+1 bin of the fit window of peaks.
+
+        ``like``: the m/z of a peak whose resolution these peaks have (isotope peaks have that of their main peak).
+        """
         position = np.asarray(self._calibration.bin(masses), dtype=float)
-        half = masses / self._peak_shape.resolution(masses) / 2.0
+        half = masses / self._peak_shape.resolution(masses if like is None else like) / 2.0
         fwhm = np.asarray(self._calibration.bin(masses + half) - self._calibration.bin(masses - half))
         low = np.floor(position - self._half_window * fwhm).astype(int)
         high = np.ceil(position + self._half_window * fwhm).astype(int) + 1
         return position, fwhm, low, high
 
-    def _unit_peak(self, mass, position, fwhm, low, high):
-        """Return a peak of unit area sampled on bins ``low`` to ``high`` (exclusive)."""
-        shape = self._peak_shape.shape(mass)
+    def _unit_peak(self, mass, position, fwhm, low, high, like=None):
+        """Return a peak of unit area sampled on bins ``low`` to ``high`` (exclusive), with the shape of the peak at ``like``."""
+        shape = self._peak_shape.shape(mass if like is None else like)
         return shape((np.arange(low, high) - position) / fwhm) / (fwhm * shape.area_per_height)
 
     def fit(self, spectra, baseline=None, units_per_ion=1.0):
@@ -263,7 +268,7 @@ class FileFit:
 
 
 def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=None, block=10, model="power",
-             search_ppm=300.0, half_window=4.0, peak_shape=None, tied=None, reject_ppm=None):
+             search_ppm=300.0, half_window=4.0, peak_shape=None, tied=None, reject_ppm=None, own_shape_masses=(), pooled_shape=False):
     """Turn a raw file into ions per second for every peak at ``masses``.
 
     The file is processed in blocks of ``block`` spectra. For each block the mean
@@ -278,7 +283,9 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
     another listed peak: they are not fitted on their own but follow their main
     peak; ``isotope_peaks`` must then come from ``peak_list.isotope_peaks(tied=tied)``.
     ``reject_ppm`` leaves a calibrant out of a block in which it lies that far off
-    the others (see `masscal.calibrate_spectrum`).
+    the others (see `masscal.calibrate_spectrum`). ``own_shape_masses`` are ions that
+    keep the shape and resolution measured on themselves (see `peakshape.PeakShapeModel`);
+    ``pooled_shape`` gives the other peaks one shape (see `peakshape.measure_peak_shape`).
     """
     all_masses = np.asarray(masses, dtype=float)
     tied = list(tied) if tied is not None else [None] * len(all_masses)
@@ -291,7 +298,11 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
     calibrant_masses = np.asarray(calibrant_masses, dtype=float)
     if peak_shape is None:
         located = calibrant_masses if shape_masses is None else np.union1d(calibrant_masses, shape_masses)
-        peak_shape = measure_peak_shape(raw, located, shape_masses, block, model, search_ppm)
+        located = np.union1d(located, np.asarray(own_shape_masses, dtype=float))
+        if shape_masses is not None and len(own_shape_masses):
+            shape_masses = np.union1d(shape_masses, np.asarray(own_shape_masses, dtype=float))
+        peak_shape = measure_peak_shape(raw, located, shape_masses, block, model, search_ppm, own_masses=own_shape_masses,
+                                        pooled=pooled_shape, calibrant_masses=calibrant_masses if len(own_shape_masses) else None)
     first_guess = Calibration(*raw.instrument_calibration())
     cps = np.full((raw.n_spectra, len(masses)), np.nan)
     sigma = np.full_like(cps, np.nan)
