@@ -78,11 +78,37 @@ report = false                # also write a quality report with figures (needs 
 # as a check, also if it is within every fixed limit. Give each instrument its own name above.
 history = true
 
+[checks]
+# Limits of the checks that every result file carries. A check outside its limit is reported; nothing
+# is changed by it. These are first choices: set them to what your instrument and purpose ask for.
+calibration_ppm = 10              # 95 % of the residuals of the calibration ions must lie within this, in ppm
+mass_error_ppm = 10               # strong, separate peaks must sit within this of the mass of their formula, in ppm
+mass_trend_ppm = 5                # the median mass error of those peaks must lie within this of zero, in ppm
+resolution_deviation = 0.1        # median deviation of their measured width from the width the fit assumed (0.10: 10 %)
+not_reproduced = 0.05             # signal-weighted share of the signal that the fit may leave unreproduced (0.05: 5 %)
+baseline_excess = 0.1             # median difference between baseline and mean signal in peak-free windows (0.10: 10 %)
+noise_low = 0.8                   # lowest accepted median of scatter of the time series over counting uncertainty
+noise_high = 1.3                  # highest accepted median of scatter of the time series over counting uncertainty
+isotope_ratio = 0.05              # deviation of a measured isotope ratio from the natural one (0.05: 5 %)
+independent_min_cps = 5           # a peak is 'strong' for the tests of mass and width from this file average, in ions per second
+independent_min_separation = 3    # a peak is 'separate' if the nearest listed peak is this many peak widths away
+
+[review]
+# What the review of a processed file reports: where signal is left over and which peaks are doubtful.
+significance = 6                  # left-over signal is reported from this many times its counting uncertainty
+min_fraction = 0.1                # ... and only if it is at least this share of the fitted signal within 1.5 peak widths
+wing_fraction = 0.0003            # ... and at least this share of the largest fitted peak within 5 peak widths
+formula_tolerance = 0.2           # formulas and library ions are suggested within this many peak widths of the left-over signal
+detection = 3                     # a peak is 'not detected' (or 'negative') within (below) this many uncertainties of zero
+max_inflation = 2                 # a peak is 'not separable' if neighbours enlarge its uncertainty by more than this factor
+follow_correlation = 0.9          # a peak 'follows' a stronger neighbour if their time series correlate above this
+follow_distance = 1.5             # ... and the two are closer than this many peak widths
+
 [extend]
 # Limits of "fairtof extend", which proposes more peaks for the peak list from the signal a file left
-# unexplained. They decide what is proposed, so they belong here and not in the code; the values used
-# are written into the folder of each proposal. They have no part in processing a file.
-min_gain = 0.01               # a peak is kept only if the share of its unit mass that the fit does not reproduce falls by this
-wing_ratio = 300              # no candidate for left-over signal with a fitted peak this many times larger ...
-wing_reach = 6                # ... within this many peak widths: that is a misfit of the shape of the large peak
-max_rounds = 4                # how often candidates are looked for again after peaks were added
+# unexplained. The values used are written into the folder of each proposal. They have no part in
+# processing a file.
+min_gain = 0.01                   # a proposed peak is kept only if the share of its unit mass not reproduced falls by this (0.01: 1 %)
+wing_ratio = 300                  # no candidate for left-over signal with a fitted peak this many times larger ...
+wing_reach = 6                    # ... within this many peak widths: that is a misfit of the shape of the large peak
+max_rounds = 4                    # how often candidates are looked for again after peaks were added

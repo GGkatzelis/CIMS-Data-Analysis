@@ -22,6 +22,11 @@ BLUE_RAMP = ["#84b9f3", "#519ced", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"]  
 GOOD, SERIOUS = "#0aac23", "#f18a59"
 
 
+def _limits(ev):
+    """The limits an `evaluation.Evaluation` was made with."""
+    return ev.limits or LIMITS
+
+
 def _pyplot():
     try:
         import matplotlib
@@ -95,7 +100,7 @@ def _figure_calibration_time(plt, fit):
 
 def _figure_mass_error(plt, fit, ev):
     free = [p for p in ev.peaks if p.independent]
-    limit, edge = LIMITS["mass_error_ppm"], 60.0
+    limit, edge = _limits(ev)["mass_error_ppm"], 60.0
     figure, axis = plt.subplots(figsize=(8, 3.2))
     axis.axhspan(-limit, limit, color="#efefef", zorder=0)
     axis.axhline(0, color=AXIS, linewidth=0.8)
@@ -144,8 +149,8 @@ def _figure_misfit(plt, ev):
         pick = ev.unit_listed == listed
         axis.plot(ev.unit_mass[pick], y[pick], "o", color=color, label=label, markersize=5, markeredgecolor="white",
                   markeredgewidth=0.8)
-    axis.axhline(LIMITS["misfit"] * 100, color=SECONDARY, linewidth=0.8, linestyle=(0, (4, 3)))
-    axis.annotate(f"{LIMITS['misfit'] * 100:g} %", (ev.unit_mass.max(), LIMITS["misfit"] * 100), xytext=(4, -3),
+    axis.axhline(_limits(ev)["misfit"] * 100, color=SECONDARY, linewidth=0.8, linestyle=(0, (4, 3)))
+    axis.annotate(f"{_limits(ev)['misfit'] * 100:g} %", (ev.unit_mass.max(), _limits(ev)["misfit"] * 100), xytext=(4, -3),
                   textcoords="offset points", fontsize=7, color=SECONDARY, annotation_clip=False)
     axis.set(xlabel="m/z (whole numbers)", ylabel="signal not reproduced (%)", ylim=(-3, 105),
              title="Share of the signal at each unit mass that the fitted peaks do not reproduce")
@@ -237,7 +242,7 @@ def _figure_baseline_time(plt, fit):
 def _figure_noise(plt, ev):
     pick = [p for p in ev.peaks if p.mean_cps > 0 and np.isfinite(p.noise_ratio)]
     figure, axis = plt.subplots(figsize=(8, 3.2))
-    low, high = LIMITS["noise_ratio"]
+    low, high = _limits(ev)["noise_ratio"]
     axis.axhspan(low, high, color="#efefef", zorder=0)
     axis.axhline(1, color=AXIS, linewidth=0.8)
     axis.plot([p.mean_cps for p in pick], np.clip([p.noise_ratio for p in pick], 0, 4), "o", color=SERIES[0], markersize=5,
@@ -392,7 +397,7 @@ def write_report(path, title, fit, peak_list, evaluation, calibration_ions=(), u
                    "signal of another ion.</p><div class=wrap>"
                    + _table(["Isotope peak", "Main peak", "measured", "±", "natural", "difference (%)", ""],
                             [(r.heavy, r.light, f"{r.measured:.4f}", f"{r.uncertainty:.4f}", f"{r.expected:.4f}",
-                              f"{(r.measured / r.expected - 1) * 100:+.1f}", _status(isotope_ratio_ok(r), False))
+                              f"{(r.measured / r.expected - 1) * 100:+.1f}", _status(isotope_ratio_ok(r, _limits(ev)["isotope_ratio"]), False))
                              for r in ev.isotope_ratios], numeric=range(2, 6)) + "</div></section>")
     out.append("</main></body></html>")
     Path(path).write_text("".join(out), encoding="utf-8")

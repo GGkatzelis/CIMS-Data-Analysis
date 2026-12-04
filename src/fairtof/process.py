@@ -122,12 +122,17 @@ def process_file(raw_path, config, output_directory=None, report=None):
             isotope_peaks=peak_list.isotope_peaks(config.isotope_threshold, tied=tied), tied=tied,
             block=config.block, model=config.calibration_model, search_ppm=config.search_ppm,
             half_window=config.half_window, reject_ppm=reject_ppm)
-        checks = peak_checks(fit, peak_list.names)
+        review = config.review_limits
+        checks = peak_checks(fit, peak_list.names, review["detection"], review["max_inflation"], review["follow_correlation"],
+                             review["follow_distance"])
         evaluation = evaluate(fit, peak_list, isotope_threshold=config.isotope_threshold, blanked=config.blanked,
-                              source_masses=[ion_mass(ion) for ion in config.source_ions])
+                              source_masses=[ion_mass(ion) for ion in config.source_ions], limits=config.limits,
+                              min_cps=config.checks["independent_min_cps"], min_separation=config.checks["independent_min_separation"])
         library = read_library(config.library) if config.library and config.review else None
         unexplained = (unexplained_signal(fit, peak_list, extra_elements=config.suggest_elements, blanked=config.blanked,
-                                          library=library) if config.review else None)
+                                          library=library, min_significance=review["significance"],
+                                          min_fraction=review["min_fraction"], min_wing_fraction=review["wing_fraction"],
+                                          tolerance_fwhm=review["formula_tolerance"]) if config.review else None)
         if config.history:  # compare with the files measured before on this instrument, then add this one
             numbers, start = summary(fit, evaluation, calibration_ions), str(fit.time[0])[:19]
             record = history_path(target.parent, config.instrument)

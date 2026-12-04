@@ -27,7 +27,7 @@ import numpy as np
 from fairtof.baseline import DEFAULT_WINDOW
 from fairtof.masscal import leave_one_out_ppm, peak_position
 
-# Limits of the checks in `evaluate`. First choices, to be reviewed.
+# Limits of the checks in `evaluate` unless others are given: the defaults of the section [checks] of the settings.
 LIMITS = {
     "calibration_ppm": 10.0,  # 95 % of the calibration residuals within this
     "mass_error_ppm": 10.0,  # 90 % of the independent peaks within this
@@ -102,6 +102,7 @@ class Evaluation:
         m/z with significant signal: the signal (cps), the shares the fit does not
         reproduce, and whether the peak list has a peak there at all.
     unit_source : per the same m/z, whether an ion from the ion source lies there (None: none named).
+    limits : the limits the checks were made with (keys as in `LIMITS`).
     node_mass, node_baseline, node_excess, node_expected, node_clean : per baseline
         window: m/z, baseline (cps per bin), relative difference between the mean
         signal and the baseline, the scatter of that difference expected from
@@ -130,6 +131,7 @@ class Evaluation:
     checks: list
     leave_one_out_ppm: np.ndarray | None = None
     unit_source: np.ndarray | None = None
+    limits: dict | None = None
 
 
 class _Sums:
@@ -199,7 +201,7 @@ def isotope_ratios(fit, peak_list, significance=10.0):
 
 
 def evaluate(fit, peak_list, min_cps=5.0, min_separation=3.0, exclude_ppm=1.0, isotope_threshold=1e-4, blanked=(),
-             source_masses=()):
+             source_masses=(), limits=None, leave_one_out=True):
     """Evaluate a `fit.FileFit` made with ``peak_list``; return an `Evaluation`.
 
     Position and width are measured for "independent" peaks: file average of at
@@ -214,7 +216,11 @@ def evaluate(fit, peak_list, min_cps=5.0, min_separation=3.0, exclude_ppm=1.0, i
     like all others but summed up in a check of their own: these ions are strong and
     may have another peak shape than the ions formed in the reaction chamber, and
     would otherwise decide the number that is meant for the compounds measured.
+    ``limits`` replaces limits of the checks (keys as in `LIMITS`); what is not
+    given keeps its default. ``leave_one_out=False`` leaves out the test of the mass
+    axis without each calibration ion in turn, which takes a few seconds.
     """
+    limits = {**LIMITS, **(limits or {})}
     cal, shape_model, sums = fit.calibration, fit.peak_shape.model, _Sums(fit)
     masses, names = fit.masses, peak_list.names
     mean = np.nanmean(fit.cps, axis=0)
@@ -275,8 +281,9 @@ def evaluate(fit, peak_list, min_cps=5.0, min_separation=3.0, exclude_ppm=1.0, i
     ratios = isotope_ratios(fit, peak_list)
     result = Evaluation(peaks, nominal[keep], unit_signal[keep] * fit.counts_to_cps, unit_misfit[keep], unit_leftover[keep], listed[keep],
                         fit.baseline_masses, baseline_sum / width * fit.counts_to_cps, excess, expected, clean, change,
-                        ratios, [], calibration_leave_one_out(fit), source[keep] if len(source_masses) else None)
-    result.checks.extend(_checks(fit, result, result.leave_one_out_ppm))
+                        ratios, [], calibration_leave_one_out(fit) if leave_one_out else None,
+                        source[keep] if len(source_masses) else None, limits)
+    result.checks.extend(_checks(fit, result, result.leave_one_out_ppm, limits))
     return result
 
 
@@ -297,8 +304,9 @@ def calibration_leave_one_out(fit):
     return out
 
 
-def _checks(fit, ev, left_out=None):
+def _checks(fit, ev, left_out=None, limits=None):
     """Summarise an `Evaluation` as a list of `Check`."""
+    limits = {**LIMITS, **(limits or {})}
     checks = []
 
     def add(step, question, value, text, limit_text, passed):
@@ -307,7 +315,7 @@ def _checks(fit, ev, left_out=None):
 
     residual = np.abs(fit.calibration_residual_ppm)
     p95 = np.nanpercentile(residual, 95) if np.any(np.isfinite(residual)) else np.nan
-    limit = LIMITS["calibration_ppm"]
+    limit = limits["calibration_ppm"]
     add("Mass calibration", "Do the calibration ions lie on the fitted mass axis?", p95,
         f"95 % of residuals within {p95:.1f} ppm (largest {np.nanmax(residual):.1f} ppm)", f"{limit:g} ppm", p95 <= limit)
     short = int(np.sum(~np.all(np.isfinite(fit.calibration_residual_ppm), axis=1)))
@@ -318,7 +326,7 @@ def _checks(fit, ev, left_out=None):
         p95 = np.nanpercentile(inner, 95) if np.any(np.isfinite(inner)) else np.nan
         ends = np.abs(left_out[:, [int(np.argmin(fit.calibrant_masses)), int(np.argmax(fit.calibrant_masses))]])
         end_text = f"{np.nanmedian(ends):.1f} ppm" if np.any(np.isfinite(ends)) else "not testable"
-        limit = LIMITS["calibration_ppm"]
+        limit = limits["calibration_ppm"]
         add("Mass calibration", "How well is a calibration ion reproduced when the mass axis is fitted without it?", p95,
             f"95 % within {p95:.1f} ppm; the lightest and heaviest ion (outside the others): typically {end_text}",
             f"{limit:g} ppm", p95 <= limit)
@@ -326,16 +334,16 @@ def _checks(fit, ev, left_out=None):
     free = [p for p in ev.peaks if p.independent]
     errors = np.array([p.mass_error_ppm for p in free])
     if len(free) >= 3:
-        limit = LIMITS["mass_error_ppm"]
+        limit = limits["mass_error_ppm"]
         off = [p for p in free if abs(p.mass_error_ppm) > limit]
         names = ", ".join(f"{p.name} ({p.mass_error_ppm:+.0f} ppm)" for p in off)
         add("Mass assignment", f"Do strong, separate peaks that were not used for calibration ({len(free)}) sit at the mass of their formula?",
             len(off), f"{len(free) - len(off)} within {limit:g} ppm" + (f"; outside: {names}" if off else ""), "all", not off)
-        middle, limit = (np.median(errors) if len(free) >= 5 else np.nan), LIMITS["mass_trend_ppm"]  # too few say little
+        middle, limit = (np.median(errors) if len(free) >= 5 else np.nan), limits["mass_trend_ppm"]  # too few say little
         add("Mass assignment", "Is the mass axis free of an overall shift (median error of those peaks)?", middle,
             f"{middle:+.1f} ppm", f"within {limit:g} ppm of zero", abs(middle) <= limit)
         deviation = np.nanmedian(np.abs(np.array([p.resolution / p.resolution_assumed for p in free]) - 1.0))
-        limit = LIMITS["resolution_deviation"]
+        limit = limits["resolution_deviation"]
         add("Peak shape", "Do the same peaks have the width the fit assumed?", deviation,
             f"median deviation {deviation * 100:.0f} %", f"{limit * 100:g} %", deviation <= limit)
     else:
@@ -355,7 +363,7 @@ def _checks(fit, ev, left_out=None):
     have, apart = listed & ~source, listed & source
     if have.any():
         share = float(np.sum(ev.unit_misfit[have] * ev.unit_signal[have]) / np.sum(ev.unit_signal[have]))
-        limit = LIMITS["misfit"]
+        limit = limits["misfit"]
         where = "at unit masses with listed peaks" + (", those of the ions from the ion source apart," if ev.unit_source is not None else "")
         add("Peak fit", f"How much of the signal {where} does the fit not reproduce (signal-weighted)?", share,
             f"{share * 100:.1f} %", f"{limit * 100:g} %", share <= limit)
@@ -373,7 +381,7 @@ def _checks(fit, ev, left_out=None):
     clean = ev.node_clean & np.isfinite(ev.node_excess)
     if clean.sum() >= 3:
         middle = float(np.median(ev.node_excess[clean]))
-        limit = LIMITS["baseline_excess"]
+        limit = limits["baseline_excess"]
         add("Baseline", f"Does the baseline match the mean signal in peak-free windows ({int(clean.sum())} windows)?", middle,
             f"median difference {middle * 100:+.1f} %", f"within {limit * 100:g} %", abs(middle) <= limit)
         change = float(np.nanmedian(ev.baseline_change[clean]))
@@ -385,21 +393,21 @@ def _checks(fit, ev, left_out=None):
     ratio = np.array([p.noise_ratio for p in ev.peaks if p.mean_cps >= 1.0 and np.isfinite(p.noise_ratio)])
     if len(ratio) >= 3:
         middle = float(np.median(ratio))
-        low, high = LIMITS["noise_ratio"]
+        low, high = limits["noise_ratio"]
         add("Uncertainty", f"Is the scatter of the time series what counting predicts (peaks above 1 cps, {len(ratio)})?", middle,
             f"median scatter / uncertainty = {middle:.2f}", f"{low:g} to {high:g}", low <= middle <= high)
     else:
         add("Uncertainty", "Is the scatter of the time series what counting predicts?", np.nan, "", "", None)
 
     if ev.isotope_ratios:
-        off = [r for r in ev.isotope_ratios if not isotope_ratio_ok(r)]
+        off = [r for r in ev.isotope_ratios if not isotope_ratio_ok(r, limits["isotope_ratio"])]
         names = ", ".join(f"{r.heavy} ({(r.measured / r.expected - 1) * 100:+.0f} %)" for r in off)
         add("Isotopes", f"Do listed isotope peaks ({len(ev.isotope_ratios)}) have the natural ratio to their main peak?", len(off),
             f"{len(ev.isotope_ratios) - len(off)} do" + (f"; not: {names}" if off else ""), "all", not off)
     return checks
 
 
-def isotope_ratio_ok(ratio):
-    """True if an `IsotopeRatio` agrees with natural abundance within the limit or three times its uncertainty."""
-    tolerance = max(LIMITS["isotope_ratio"], 3.0 * ratio.uncertainty / ratio.expected)
+def isotope_ratio_ok(ratio, limit=None):
+    """True if an `IsotopeRatio` agrees with natural abundance within ``limit`` (default: that of `LIMITS`) or three times its uncertainty."""
+    tolerance = max(LIMITS["isotope_ratio"] if limit is None else limit, 3.0 * ratio.uncertainty / ratio.expected)
     return abs(ratio.measured / ratio.expected - 1.0) <= tolerance
