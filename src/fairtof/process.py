@@ -144,7 +144,8 @@ def process_file(raw_path, config, output_directory=None, report=None):
             alternatives = [library.alternatives(mass, mass / float(resolution(mass)), peak_list.masses) for mass in peak_list.masses]
         # Which ion each peak is, as far as the file can say: measured position and isotope ratio against each candidate.
         identities = identify(fit, peak_list, evaluation, alternatives, satellites, review["identity_sigmas"],
-                              review["isotope_significance"], config.checks["isotope_ratio"], review["wing_fraction"], config.blanked)
+                              review["isotope_significance"], config.checks["isotope_ratio"], review["wing_fraction"], config.blanked,
+                              config.checks["mass_error_ppm"])
         evaluation.checks.append(isotope_check(identities, config.checks["isotope_ratio"]))
         if config.history:  # compare with the files measured before on this instrument, then add this one
             numbers, start = summary(fit, evaluation, calibration_ions), str(fit.time[0])[:19]

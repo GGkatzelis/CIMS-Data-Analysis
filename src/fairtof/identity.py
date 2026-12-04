@@ -20,10 +20,14 @@ measurements can, within stated limits:
    nothing about the formula. Less cannot be explained that way: a formula that
    needs more isotope signal than there is cannot be the main ion.
 
-Both are measured on the file average. Neither is possible for every peak: the
-position needs a strong peak without a close listed neighbour (the "independent"
-peaks of `evaluation`), the isotope ratio a strong peak whose isotope place is free.
-What could not be tested is said, not guessed.
+Both are measured on the file average. The position of a strong peak without a
+close listed neighbour is measured directly (the "independent" peaks of
+`evaluation`). For a peak with neighbours it is fitted (`fitted_position`): the
+peak is moved in small steps, its neighbours are fitted anew at each step, and the
+place where the signal is reproduced best is its position. Its uncertainty grows
+as the neighbours come closer, up to the point where nothing can be said. The
+isotope ratio needs a strong peak whose isotope place is free. What could not be
+tested is said, not guessed.
 """
 
 from __future__ import annotations
@@ -38,6 +42,7 @@ from fairtof.peaklist import _composition, ion_mass, isotope_peaks
 
 FWHM_PER_SIGMA = 2.3548  # of a Gaussian
 MORE = "more signal than its isotopes"
+ROUNDS = 3  # how often the positions of peaks with neighbours are fitted again (see `identify`)
 
 
 @dataclass(frozen=True)
@@ -71,6 +76,7 @@ class Identity:
     """What the tests say about one peak.
 
     position_ppm, position_sigma_ppm : measured centre less listed m/z, and its uncertainty (nan: not measured).
+    position_method : "measured" (a peak standing alone), "fitted beside its neighbours" or "".
     isotope_step : 1 or 2, the isotope peak that was measured (0: none).
     isotope_ratio, isotope_sigma : measured ratio of that peak to the main peak, and its uncertainty.
     isotope_note : why the ratio was not measured ("" if it was).
@@ -85,6 +91,7 @@ class Identity:
     isotope_sigma: float = float("nan")
     isotope_note: str = ""
     verdicts: tuple = ()
+    position_method: str = ""
 
     @property
     def listed(self):
@@ -98,7 +105,8 @@ class Identity:
             return ""
         own, others = self.verdicts[0], self.verdicts[1:]
         if own.position:
-            line = f"position {self.position_ppm:+.0f} +- {self.position_sigma_ppm:.0f} ppm {own.position} {own.formula}"
+            how = " (fitted beside its neighbours)" if self.position_method.startswith("fitted") else ""
+            line = f"position {self.position_ppm:+.0f} +- {self.position_sigma_ppm:.0f} ppm{how} {own.position} {own.formula}"
             also = [v.formula for v in others if v.position == "fits"]
             out = [f"{v.formula} (at most about {100 * v.max_share:.0f} %)" if np.isfinite(v.max_share) else v.formula
                    for v in others if v.position == "does not fit"]
@@ -144,20 +152,21 @@ def pattern(formula, threshold=1e-3):
     return found
 
 
-def position_verdict(error_ppm, sigma_ppm, offset_ppm, n_sigma=3.0):
+def position_verdict(error_ppm, sigma_ppm, offset_ppm, n_sigma=3.0, floor_ppm=0.0):
     """Return ("fits" or "does not fit", largest share) for an ion ``offset_ppm`` from the listed m/z of a peak.
 
     ``error_ppm`` is the measured centre less the listed m/z and ``sigma_ppm`` its
     uncertainty. The ion fits if the centre lies within ``n_sigma`` uncertainties of
-    it. If not, the share is how much of the signal it can hold at most, should the
+    it, or within ``floor_ppm`` (the mass error that is accepted for any peak). If not, the share is how much of the signal it can hold at most, should the
     rest lie at the listed m/z: the centre can have moved towards it by the measured
     error plus ``n_sigma`` uncertainties, of the distance between the two.
     """
-    if abs(error_ppm - offset_ppm) <= n_sigma * sigma_ppm:
+    allowed = max(n_sigma * sigma_ppm, floor_ppm)
+    if abs(error_ppm - offset_ppm) <= allowed:
         return "fits", 1.0
     if offset_ppm == 0:  # the listed ion itself: nothing to compare it with
         return "does not fit", float("nan")
-    towards = error_ppm * np.sign(offset_ppm) + n_sigma * sigma_ppm
+    towards = error_ppm * np.sign(offset_ppm) + allowed
     return "does not fit", float(np.clip(towards / abs(offset_ppm), 0.0, 1.0))
 
 
@@ -184,15 +193,78 @@ def axis_uncertainty_ppm(evaluation, fit):
     return max(float(np.percentile(values, 68.0)), 1.0) if len(values) else 1.0
 
 
+def fitted_position(fit, masses, mean, k, free, reach=3.0, span=1.0, steps=41, placed=None):
+    """Fit the position of peak ``k`` beside its neighbours; return (offset, uncertainty) in ppm, or None if it cannot be said.
+
+    The file average around the peak is fitted with the free peaks (``free``, a mask)
+    within ``reach`` peak widths, once for each of ``steps`` places of peak ``k``
+    between ``span`` peak widths below and above its listed m/z. The sizes of all of
+    them are fitted anew at each place. The position is where the sum of squared,
+    weighted differences is smallest; its uncertainty follows from how fast that sum
+    grows to either side, enlarged by the misfit that remains at the best place (a
+    peak shape that is not exact must not pass for knowledge of the position). None
+    if the best place is at an end of the span, or if the peak comes out negative.
+
+    A neighbour that is listed at a wrong m/z pulls the peak towards its own signal.
+    ``placed`` gives the m/z at which the neighbours are fitted, if not the listed
+    ones: `identify` fits the positions in `ROUNDS` rounds, each with the neighbours
+    where they were found before.
+    """
+    placed = masses if placed is None else placed
+    model, cal, n_bins = fit.peak_shape.model, fit.calibration, len(fit.mean_spectrum)
+    mass = float(masses[k])
+    width = mass / float(model.resolution(mass))
+    first, last = int(cal.bin(mass - (reach + 1.0) * width)), int(cal.bin(mass + (reach + 1.0) * width)) + 1
+    if first < 0 or last > n_bins or last - first < 8:
+        return None
+    bins = np.arange(first, last)
+
+    def profile(at):
+        own = at / float(model.resolution(at))
+        position, fwhm = float(cal.bin(at)), float(cal.bin(at + own / 2.0) - cal.bin(at - own / 2.0))
+        shape = model.shape(round(at))
+        return shape((bins - position) / fwhm) / (fwhm * shape.area_per_height)
+
+    group = [j for j in np.flatnonzero(free) if abs(masses[j] - mass) < reach * width and j != k]
+    residual = (fit.mean_spectrum - fit.mean_baseline - fit.mean_model)[first:last]
+    target = residual + sum(mean[j] / fit.counts_to_cps * profile(float(masses[j])) for j in group + [k])
+    variance = np.clip(fit.mean_model + fit.mean_baseline, 0.0, None)[first:last] * fit.units_per_ion / len(fit.time)
+    weight = 1.0 / np.sqrt(np.maximum(variance, np.max(variance) * 1e-6 + 1e-30))
+    others = [profile(float(placed[j])) for j in group]
+    offsets = np.linspace(-span, span, steps)
+    sums, sizes = [], []
+    for offset in offsets:
+        design = np.column_stack([profile(mass + offset * width)] + others) * weight[:, None]
+        sizes_here, *_ = np.linalg.lstsq(design, target * weight, rcond=None)
+        left = design @ sizes_here - target * weight
+        sums.append(float(left @ left))
+        sizes.append(float(sizes_here[0]))
+    best = int(np.argmin(sums))
+    if best in (0, steps - 1) or sizes[best] <= 0:
+        return None
+    step = offsets[1] - offsets[0]
+    curvature = (sums[best - 1] - 2.0 * sums[best] + sums[best + 1]) / (2.0 * step**2)  # sum = least + curvature * distance^2
+    if not curvature > 0:
+        return None
+    centre = offsets[best] - (sums[best + 1] - sums[best - 1]) / (4.0 * curvature * step)
+    least = sums[best] - curvature * (centre - offsets[best])**2
+    freedom = max(len(bins) - len(group) - 2, 1)
+    sigma = np.sqrt(max(least / freedom, 1.0) / curvature)
+    to_ppm = width / mass * 1e6
+    return float(centre * to_ppm), float(sigma * to_ppm)
+
+
 def identify(fit, peak_list, evaluation, alternatives=None, satellites=None, n_sigma=3.0, min_significance=5.0, ratio_limit=0.05,
-             wing_fraction=3e-4, blanked=()):
+             wing_fraction=3e-4, blanked=(), mass_error_ppm=10.0):
     """Test each peak of a fitted file for which ion it is; return one `Identity` per peak.
 
     ``evaluation`` is the `evaluation.Evaluation` of the file (it holds the measured
     positions), ``alternatives`` per peak the other ions it could be as (formula, ppm)
     (`library.Library.alternatives`; none if no library was looked up) and
     ``satellites`` per peak the isotope peaks that the fit added to it at the natural
-    ratio (`peaklist.PeakList.isotope_peaks`, as given to the fit).
+    ratio (`peaklist.PeakList.isotope_peaks`, as given to the fit). ``mass_error_ppm`` is
+    the mass error accepted for any peak (the limit of the check of mass assignment):
+    a position within it fits, however small its uncertainty.
     """
     masses = np.asarray(fit.masses, dtype=float)
     with np.errstate(invalid="ignore"):
@@ -201,7 +273,20 @@ def identify(fit, peak_list, evaluation, alternatives=None, satellites=None, n_s
     left_over = LeftOver(fit)
     axis = axis_uncertainty_ppm(evaluation, fit)
     free = (np.asarray(fit.tied_to) < 0) & (mean > 0)
+    is_calibrant = np.array([np.any(np.abs(np.asarray(fit.calibrant_masses) / mass - 1.0) <= 1e-6) for mass in masses])
     ions_per_cps = len(fit.time) / (fit.counts_to_cps * fit.units_per_ion)  # ions counted in the file per ion per second
+    # The position of each peak that has neighbours, fitted in rounds: each time with the neighbours where the round
+    # before found them, so that a neighbour listed at a wrong m/z does not pull the others off.
+    quarter = 0.25e6 / np.asarray(resolution(masses), dtype=float)  # in ppm; a position known worse than this is of no use
+    scanned = (np.asarray([not (p is not None and p.independent) for p in (evaluation.peaks if evaluation is not None else [None] * len(masses))])
+               & free & ~is_calibrant)
+    placed = masses.copy()
+    fitted_places = {k: fitted_position(fit, masses, mean, k, free) for k in np.flatnonzero(scanned)}
+    order = sorted(fitted_places, key=lambda k: -abs(fitted_places[k][0]) if fitted_places[k] is not None else 0.0)
+    for _ in range(ROUNDS):  # the peak furthest off first; each next one sees its neighbours where they were found
+        for k in order:
+            place = fitted_places[k] = fitted_position(fit, masses, mean, k, free, placed=placed)
+            placed[k] = masses[k] * (1.0 + place[0] * 1e-6) if place is not None and place[1] < quarter[k] else masses[k]
     found = []
     for k, peak in enumerate(peak_list.peaks):
         others = list(alternatives[k]) if alternatives is not None else []
@@ -216,13 +301,20 @@ def identify(fit, peak_list, evaluation, alternatives=None, satellites=None, n_s
 
         # 1. Position
         error = sigma = np.nan
+        method = ""
         judged = {formula: ("", np.nan) for formula, _ in formulas}
         measured = evaluation.peaks[k] if evaluation is not None else None
         if measured is not None and measured.independent and np.isfinite(measured.mass_error_ppm) and mean[k] > 0:
-            error = float(measured.mass_error_ppm)
+            error, method = float(measured.mass_error_ppm), "measured"
             statistical = 1e6 / float(resolution(masses[k])) / FWHM_PER_SIGMA / np.sqrt(max(mean[k] * ions_per_cps, 1.0))
             sigma = float(np.hypot(statistical, axis))
-            judged = {formula: position_verdict(error, sigma, offset, n_sigma) for formula, offset in formulas}
+        elif k in fitted_places:
+            place = fitted_places[k]
+            # of use only if it is known better than a quarter of the peak width: beyond that it tells no two candidates apart
+            if place is not None and place[1] < quarter[k]:
+                error, sigma, method = place[0], float(np.hypot(place[1], axis)), "fitted beside its neighbours"
+        if method:
+            judged = {formula: position_verdict(error, sigma, offset, n_sigma, mass_error_ppm) for formula, offset in formulas}
             if judged[peak.formula][0] != "fits":  # a share beside the listed ion says nothing if that ion is not there
                 judged = {formula: (said, np.nan) for formula, (said, _) in judged.items()}
 
@@ -277,7 +369,7 @@ def identify(fit, peak_list, evaluation, alternatives=None, satellites=None, n_s
             isotope = "" if not step or not np.isfinite(natural) or natural <= 0 else ratio_verdict(
                 ratio, ratio_sigma, natural, ratio_limit, n_sigma)
             verdicts.append(Verdict(formula, float(offset), judged[formula][0], float(judged[formula][1]), isotope, float(natural)))
-        found.append(Identity(peak.name, error, sigma, step, float(ratio), float(ratio_sigma), note, tuple(verdicts)))
+        found.append(Identity(peak.name, error, sigma, step, float(ratio), float(ratio_sigma), note, tuple(verdicts), method))
     return found
 
 

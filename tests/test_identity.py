@@ -17,10 +17,11 @@ from fairtof.results import Result
 
 HEAD = "Evaluate;Compound;Formula;m_peak;m_min;m_max;Prim_Ion;Fit_curve;Eval_Type;sensitivity;rate constant;Remarks\n"
 ROWS = [("Water_21", "H3[18O]+"), ("Acetaldehyde_45", "C2H5O+"), ("Acetone_59", "C3H7O+"), ("Butanone_73", "C4H9O+"),
-        ("Toluene_93", "C7H9+"), ("Wrong_109", "C3H9O4+"), ("Standard_181", "C6H4Cl3+"), ("Standard_183", "C6H4Cl2[37Cl]+")]
+        ("Low_85", "C4H5O2+"), ("High_85", "C5H9O+"), ("Toluene_93", "C7H9+"), ("WrongPair_97", "C2H9O4+"), ("C7H13_97", "C7H13+"),
+        ("Wrong_109", "C3H9O4+"), ("Standard_181", "C6H4Cl3+"), ("Standard_183", "C6H4Cl2[37Cl]+")]
 TABLE = HEAD + "".join(f"1;{name};{formula};{ion_mass(formula):.6f};0;0;1;M;N;1;1;none\n" for name, formula in ROWS)
 LIBRARY = "ion\tx0\tsumFormula\tcharge\n" + "".join(
-    f"{formula}\t{ion_mass(formula):.6f}\t{formula[:-1]}\t1\n" for formula in ("C7H9O+", "C3H9O4+", "C7H9+", "C3H9O3+", "C8H13+"))
+    f"{formula}\t{ion_mass(formula):.6f}\t{formula[:-1]}\t1\n" for formula in ("C7H9O+", "C3H9O4+", "C7H9+", "C3H9O3+", "C8H13+", "C6H9O+", "C2H9O4+"))
 SETTINGS = ('[peak_table]\npath = "table.csv"\nlibrary = "known.txt"\n[calibration]\nmodel = "sqrt"\nblock = 5\nselect = false\n'
             'ions = ["H3[18O]+", "C2H5O+", "C3H7O+", "C6H4Cl3+", "C6H4Cl2[37Cl]+"]\n[output]\nhistory = false\n')
 C13 = 0.0108157
@@ -35,6 +36,7 @@ def processed(tmp_path_factory, write_raw_file):
     ions = [(ion_mass(ion), 40000.0) for ion in ("H3[18O]+", "C2H5O+", "C3H7O+", "C4H9O+", "C6H4Cl3+", "C6H4Cl2[37Cl]+")]
     ions += [(ion_mass("C7H9+"), 40000.0), (ion_mass("[13C]C6H9+"), 40000.0 * 7 * C13),
              (ion_mass("C7H9O+"), 40000.0), (ion_mass("[13C]C6H9O+"), 40000.0 * 7 * C13)]
+    ions += [(ion_mass(ion), 40000.0) for ion in ("C4H5O2+", "C5H9O+", "C6H9O+", "C7H13+")]   # two pairs, each 0.8 peak widths apart
     write_raw_file(folder / "raw.h5", ions, writes=6)
     done = process_file(folder / "raw.h5", load_config(folder / "settings.toml"), folder / "out")
     return done, Result.open(done.result)
@@ -66,6 +68,9 @@ def test_an_ion_fits_the_position_within_the_uncertainties_and_else_gets_its_lar
     assert position_verdict(-30.0, 3.0, 200.0) == ("does not fit", 0.0)
     assert position_verdict(195.0, 3.0, 200.0) == ("fits", 1.0)
     assert position_verdict(4.0, 3.0, 200.0, n_sigma=70.0) == ("fits", 1.0)
+    assert position_verdict(9.5, 0.5, 0.0, floor_ppm=10.0) == ("fits", 1.0)        # within the mass error accepted for any peak
+    assert position_verdict(10.5, 0.5, 0.0, floor_ppm=10.0)[0] == "does not fit"
+    assert position_verdict(4.0, 0.5, 200.0, floor_ppm=10.0) == ("does not fit", pytest.approx(14.0 / 200.0))
 
 
 def test_an_isotope_ratio_fits_is_too_small_or_decides_nothing():
@@ -189,3 +194,73 @@ def test_the_check_counts_what_was_tested_and_names_the_largest():
     bad = isotope_check([item(f"P{n}", 0.04, "does not fit") for n in range(7)] + [item("A", 0.05, "fits")], limit=0.1)
     assert bad.passed is False and "7 too little: P0 (-20 %), P1 (-20 %), P2 (-20 %), P3 (-20 %), P4 (-20 %) and 2 more" in bad.result
     assert bad.limit == "none below by more than 10 % or 3 uncertainties"
+
+
+# ── The position of a peak with neighbours ───────────────────────────────────
+
+def test_the_position_of_a_peak_beside_a_neighbour_is_fitted_and_right(processed):
+    _, result = processed
+    assert ion_mass("C5H9O+") - ion_mass("C4H5O2+") < result.fwhm(85.05)   # the premise: closer than one peak width
+    for name in ("Low_85", "High_85"):
+        k = result.index(name)
+        assert np.isnan(result.peak["mass_error"][k])                    # not measurable directly: the neighbour is too close
+        told = result.identity[k].split(". isotope")[0]
+        assert told.startswith("position ") and "(fitted beside its neighbours) fits " in told
+        offset = float(told.split("position ")[1].split(" +- ")[0])
+        assert abs(offset) <= 10 and 0 < result.peak["position_uncertainty"][k] < 25
+
+
+def test_a_wrongly_listed_peak_beside_a_neighbour_is_found_out_by_the_fitted_position(processed):
+    _, result = processed
+    truth = (ion_mass("C6H9O+") / ion_mass("C2H9O4+") - 1) * 1e6           # +210 ppm: where the signal really lies
+    told = result.identity[result.index("WrongPair_97")].split(". isotope")[0]
+    offset = float(told.split("position ")[1].split(" +- ")[0])
+    assert offset == pytest.approx(truth, abs=25)
+    assert "(fitted beside its neighbours) does not fit C2H9O4+; fits as well: C6H9O+" in told
+    right = result.identity[result.index("C7H13_97")].split(". isotope")[0]   # the neighbour that is listed rightly
+    assert "fits C7H13+" in right
+
+
+def test_no_position_where_it_cannot_be_said():
+    from fairtof.identity import fitted_position
+
+    class Shape:
+        area_per_height = 1.0
+
+        def __call__(self, x):
+            return np.exp(-0.5 * (np.asarray(x) * 2.3548)**2)
+
+    class Model:
+        def resolution(self, mass):
+            return 2000.0
+
+        def shape(self, unit):
+            return Shape()
+
+    class Axis:
+        def bin(self, mass):
+            return 1000.0 * np.asarray(mass, dtype=float)
+
+    class Fit:
+        peak_shape = type("S", (), {"model": Model()})
+        calibration = Axis()
+        counts_to_cps, units_per_ion = 1.0, 1.0
+        time = np.zeros(10)
+
+    def spectrum(centre, size=1000.0, n=200_000):
+        bins = np.arange(n)
+        width = centre / 2000.0 * 1000.0
+        return size * Shape()((bins - 1000.0 * centre) / width) / width
+
+    fit = Fit()
+    fit.mean_baseline = np.full(200_000, 0.01)
+    fit.mean_spectrum = spectrum(100.02) + fit.mean_baseline             # the signal lies 200 ppm above the listed m/z
+    fit.mean_model = spectrum(100.0)
+    masses, mean, free = np.array([100.0]), np.array([1000.0]), np.array([True])
+    offset, sigma = fitted_position(fit, masses, mean, 0, free)
+    assert offset == pytest.approx(200.0, abs=3.0) and 0 < sigma < 20
+    fit.mean_spectrum = spectrum(100.08) + fit.mean_baseline             # 800 ppm above: beyond the span that is tried
+    assert fitted_position(fit, masses, mean, 0, free) is None
+    fit.mean_spectrum = fit.mean_baseline - spectrum(100.0)              # a negative peak
+    assert fitted_position(fit, masses, mean, 0, free) is None
+    assert fitted_position(fit, np.array([0.0005]), mean, 0, free) is None   # outside the recorded range
