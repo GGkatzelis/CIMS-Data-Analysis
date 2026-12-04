@@ -13,7 +13,7 @@ figures themselves need only matplotlib and can be drawn from a script, see
 
 
 def main(path=None):
-    """Open the viewer, with the result file ``path`` if given; returns when the window is closed."""
+    """Open the viewer with the result file ``path``, or ask for one; returns when the window is closed."""
     try:
         from PyQt6.QtWidgets import QApplication
     except ImportError:
@@ -23,4 +23,6 @@ def main(path=None):
     application = QApplication.instance() or QApplication([])
     window = Viewer(path)
     window.show()
+    if path is None:
+        window._choose()  # nothing to look at yet: ask which file
     return application.exec()

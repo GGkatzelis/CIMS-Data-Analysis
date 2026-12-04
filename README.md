@@ -26,7 +26,8 @@ raw file these files are written:
 | `fairtof_history_<instrument>.csv` | One line of quality numbers per processed file (resolution, baseline, calibration, calibration ions used ...). Each file is compared with the 20 files measured before it; what is unusual for the instrument is reported as a check |
 | `<raw name>.fairtof.report.html` | With `--report` (needs matplotlib): the checks of mass calibration, mass assignment, peak shape, peak fit, baseline, uncertainty and isotope ratios, with figures |
 
-`fairtof view` (needs PyQt6 and matplotlib: `pip install -e .[viewer]`) opens a result file in a window: the checks of each
+`fairtof view` (needs PyQt6 and matplotlib: `pip install -e .[viewer]`) opens a result file in a window; without a file
+name, or when `scripts/view_results.py` is run from an editor, it asks which one. It shows the checks of each
 processing step, mass calibration, baseline and peak shape, every unit mass with the part of each fitted peak, and every
 ion with its time series and all its numbers. It reads the result file only and changes no result and no peak table.
 
@@ -69,7 +70,8 @@ peaks tied to their main peaks) for every spectrum.
 | `src/fairtof/synthetic.py` | Synthetic spectra with known answers, for testing accuracy |
 | `tests/` | Tests (see Development) |
 | `.github/workflows/tests.yml` | Runs the tests on GitHub on every push (any branch) and on pull requests to main |
-| `scripts/` | One-off trial and comparison scripts (OpenTof, IDL) |
+| `scripts/view_results.py` | Opens the viewer from the editor: run it and choose a result file |
+| `scripts/` | Otherwise one-off trial and comparison scripts (OpenTof, IDL) |
 
 ## Development
 

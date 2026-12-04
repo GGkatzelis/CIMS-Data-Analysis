@@ -206,3 +206,35 @@ def test_the_window_shows_an_older_result_file_with_what_it_has(qt, result_file,
     viewer.close()
     assert _Cell("Acetone") < _Cell("Benzene") and not _Cell("benzene") < _Cell("Acetone")   # words sort without regard to case
     assert _Cell("12", 12.0) < _Cell("text")                           # a number beside a word: compared as text, no error
+
+
+def test_started_without_a_file_the_viewer_asks_for_one_beginning_where_the_last_was_opened(qt, result_file, monkeypatch):
+    import runpy
+    from pathlib import Path
+
+    from PyQt6.QtWidgets import QApplication
+
+    from fairtof.viewer import window as module
+
+    asked, seen = [], []
+    monkeypatch.setattr(module, "QFileDialog",
+                        SimpleNamespace(getOpenFileName=lambda _, title, start, pattern: (asked.append(start), (str(result_file), ""))[1]))
+
+    def run():
+        seen.extend(w for w in QApplication.topLevelWidgets() if isinstance(w, module.Viewer) and w.isVisible())
+        return 0
+
+    monkeypatch.setattr(QApplication, "exec", staticmethod(run))
+    module.Viewer(result_file).close()                                 # a file was opened before: its folder is remembered
+    script = Path(__file__).parent.parent / "scripts" / "view_results.py"
+    monkeypatch.setattr(sys, "argv", [str(script)])
+    with pytest.raises(SystemExit) as stopped:                         # the script, as run from the editor
+        runpy.run_path(str(script), run_name="__main__")
+    assert stopped.value.code == 0 and asked == [str(result_file.resolve().parent)]
+    assert seen[-1].result.path == result_file
+    monkeypatch.setattr(sys, "argv", [str(script), "missing.fairtof.nc"])
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_path(str(script), run_name="__main__")
+    assert str(stopped.value.code).startswith("error: ")
+    for window in seen:
+        window.close()

@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from matplotlib.figure import Figure
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QSettings, Qt
 from PyQt6.QtGui import QAction, QColor
 from PyQt6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMainWindow,
                              QMessageBox, QPushButton, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout,
@@ -283,7 +283,8 @@ class Viewer(QMainWindow):
     # ── Loading ──────────────────────────────────────────────────────────────
 
     def _choose(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Open result file", "", "fairtof result files (*.fairtof.nc *.nc)")
+        start = str(QSettings("fairtof", "viewer").value("folder", "") or "")  # where the last file was opened
+        path, _ = QFileDialog.getOpenFileName(self, "Open result file", start, "fairtof result files (*.fairtof.nc *.nc)")
         if path:
             try:
                 self.load(path)
@@ -294,6 +295,7 @@ class Viewer(QMainWindow):
         """Open the result file ``path``; raises if it cannot be read (the file shown before then stays)."""
         result = Result.open(path)
         self.result = result
+        QSettings("fairtof", "viewer").setValue("folder", str(result.path.resolve().parent))
         self.sources = {}
         self.clear_marks()                                             # marks belong to the file they were made on
         self.trial_label.setText("No trial run yet.")

@@ -88,3 +88,14 @@ def result_file(tmp_path_factory, write_raw_file):
     raw = write_raw_file(folder / "2024.01.01-00h00m00s.h5", [(ion_mass(ion), float(n)) for ion, n in RESULT_IONS.items()],
                          writes=3, seed=5)
     return process_file(raw, load_config(folder / "settings.toml"), folder / "out").result
+
+
+@pytest.fixture(autouse=True, scope="session")
+def viewer_memory_in_a_test_folder(tmp_path_factory):
+    """What the viewer remembers between runs (the folder of the last file) goes to a test folder, not to the user's own."""
+    try:
+        from PyQt6.QtCore import QSettings
+    except ImportError:
+        return
+    QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(tmp_path_factory.mktemp("viewer_memory")))
