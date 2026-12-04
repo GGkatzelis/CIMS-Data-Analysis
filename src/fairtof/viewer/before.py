@@ -297,7 +297,7 @@ class BeforeRun(QWidget):
                     self._say(f"{raw_path.name}: FAILED: {type(problem).__name__}: {problem}")
                     continue
                 self.results.append(done.result)
-                self._say(f"{raw_path.name}: {done.n_spectra} spectra, {done.n_peaks} peaks, {done.seconds:.0f} s; "
+                self._say(f"{raw_path.name}: {done.n_spectra} spectra of {done.time_resolution:.3g} s, {done.n_peaks} peaks, {done.seconds:.0f} s; "
                           f"{done.n_doubtful} doubtful peaks, {done.n_unexplained} places with unexplained signal -> {done.result}")
                 self._say(f"  {done.delivery}")
                 for check in done.checks:

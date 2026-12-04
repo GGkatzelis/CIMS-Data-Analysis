@@ -26,6 +26,7 @@ raw file these files are written:
 | `<raw name>.fairtof.unexplained.csv` | Signal the fit left over, with switched-off table rows and candidate formulas at that mass |
 | `<raw name>.fairtof.peak_checks.csv` | Every listed peak with remarks where it is not detected, negative or not separable from a neighbour |
 | `<raw name>.fairtof.evaluation.csv` | Quality numbers per peak: measured position and width of strong separate peaks, share of the signal the fit does not reproduce, scatter against counting uncertainty |
+| `fairtof_runs.csv` | Run log: one line per processed file with the number of spectra and their time resolution, the peaks fitted and the seconds it took, to follow speeds over versions and settings |
 | `fairtof_history_<instrument>.csv` | One line of quality numbers per processed file (resolution, baseline, calibration, calibration ions used ...). Each file is compared with the 20 files measured before it; what is unusual for the instrument is reported as a check |
 | `<raw name>.fairtof.report.html` | With `--report` (needs matplotlib): the checks of mass calibration, mass assignment, peak shape, peak fit, baseline, uncertainty and isotope ratios, with figures |
 
@@ -108,6 +109,7 @@ peaks tied to their main peaks) for every spectrum.
 | `.github/workflows/tests.yml` | Runs the tests on GitHub on every push (any branch) and on pull requests to main |
 | `scripts/view_results.py` | Opens the viewer from the editor: run it and choose a result file |
 | `scripts/start_run.py` | Opens the window before a run from the editor |
+| `scripts/compare_with_idl.py` | Compares a result with that of the IDL software for the same raw file, compound by compound |
 | `scripts/` | Otherwise one-off trial and comparison scripts (OpenTof, IDL) |
 
 ## Development

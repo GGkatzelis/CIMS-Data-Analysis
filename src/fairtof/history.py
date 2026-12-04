@@ -51,6 +51,35 @@ def history_path(directory, instrument):
     return Path(directory) / f"fairtof_history_{name}.csv"
 
 
+RUN_LOG = "fairtof_runs.csv"
+RUN_COLUMNS = ["processed", "software", "raw_file", "start", "spectra", "time_resolution_s", "bins_per_spectrum", "peaks_fitted",
+               "library_ions", "review", "report", "processing_seconds", "ms_per_spectrum", "microseconds_per_spectrum_and_peak"]
+
+
+def log_run(directory, row):
+    """Add the line of one run to the run log (`RUN_LOG`) in ``directory`` and return the path of the log.
+
+    The log says how long processing takes: for each run the number of spectra and
+    their time resolution, the number of peaks fitted and the seconds it took. Every
+    run adds a line, also of a file that was processed before, so that speeds can be
+    followed over versions and settings. ``row`` holds the `RUN_COLUMNS` up to
+    ``processing_seconds``; the two rates are worked out here.
+    """
+    path = Path(directory) / RUN_LOG
+    seconds, spectra, peaks = float(row["processing_seconds"]), max(int(row["spectra"]), 1), max(int(row["peaks_fitted"]), 1)
+    line = {**row, "time_resolution_s": f"{float(row['time_resolution_s']):.4g}", "processing_seconds": f"{seconds:.1f}",
+            "ms_per_spectrum": f"{1e3 * seconds / spectra:.1f}",
+            "microseconds_per_spectrum_and_peak": f"{1e6 * seconds / spectra / peaks:.1f}"}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = not path.exists()
+    with open(path, "a", newline="", encoding="utf-8") as stream:
+        out = csv.DictWriter(stream, RUN_COLUMNS, extrasaction="ignore")
+        if new:
+            out.writeheader()
+        out.writerow(line)
+    return path
+
+
 def summary(fit, evaluation, calibration_ions):
     """Return the numbers of one processed file that are kept in the history, as a dict.
 

@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from dataclasses import dataclass
 from pathlib import Path
 
+import netCDF4
 import numpy as np
 
 import fairtof
@@ -16,7 +17,7 @@ from fairtof.evaluation import delivery_status, evaluate
 from fairtof.export import write_evaluation, write_peak_checks, write_result, write_unexplained
 from fairtof.fit import fit_file
 from fairtof.identity import identify, isotope_check
-from fairtof.history import compare, history_path, read_history, summary, update_history
+from fairtof.history import compare, history_path, log_run, read_history, summary, update_history
 from fairtof.io import TofDaqFile
 from fairtof.library import read_library
 from fairtof.masscal import select_calibrants
@@ -39,6 +40,7 @@ class Processed:
     n_calibration_ions: int = 0
     n_calibration_candidates: int = 0
     delivery: str = ""  # `evaluation.delivery_status` of the checks
+    time_resolution: float = float("nan")  # seconds from one spectrum to the next (median)
 
 
 def load_peak_list(config):
@@ -167,7 +169,20 @@ def process_file(raw_path, config, output_directory=None, report=None):
                                           calibration_ions, unexplained, checks, names, selection),)
         residual = fit.calibration_residual_ppm
         worst = float(np.nanmax(np.abs(residual))) if np.any(np.isfinite(residual)) else float("nan")
-        return Processed(target, review_files, raw.n_spectra, len(peak_list), time.perf_counter() - started, worst,
-                         sum(1 for check in checks if check.remarks), n_unexplained,
-                         tuple(evaluation.checks), len(calibration_ions), len(names),
-                         delivery_status(evaluation.checks))
+        step = float(np.median(np.diff(fit.time)) / np.timedelta64(1, "s")) if len(fit.time) > 1 else float("nan")
+        n_spectra, n_bins = raw.n_spectra, len(fit.mean_spectrum)
+    seconds = time.perf_counter() - started
+    with netCDF4.Dataset(target, "a") as data:  # known only now: how long it took
+        data.processing_seconds = round(seconds, 1)
+        data.time_resolution_seconds = step
+    if config.history:  # trials and proposals are kept out of the run log as they are out of the history
+        log_run(target.parent, {
+            "processed": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "software": f"fairtof {fairtof.__version__}",
+            "raw_file": Path(raw_path).name, "start": start, "spectra": n_spectra, "time_resolution_s": step,
+            "bins_per_spectrum": n_bins, "peaks_fitted": len(peak_list), "library_ions": len(library) if library is not None else 0,
+            "review": "yes" if config.review else "no", "report": "yes" if bool(review_files) and str(review_files[-1]).endswith(".html") else "no",
+            "processing_seconds": seconds})
+    return Processed(target, review_files, n_spectra, len(peak_list), seconds, worst,
+                     sum(1 for check in checks if check.remarks), n_unexplained,
+                     tuple(evaluation.checks), len(calibration_ions), len(names),
+                     delivery_status(evaluation.checks), step)

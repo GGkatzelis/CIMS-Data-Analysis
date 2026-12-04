@@ -39,7 +39,7 @@ def _process(arguments):
             failed += 1
             print(f"{raw_path.name}: FAILED: {type(problem).__name__}: {problem}", file=sys.stderr)
             continue
-        print(f"{raw_path.name}: {done.n_spectra} spectra, {done.n_peaks} peaks, {done.seconds:.0f} s; "
+        print(f"{raw_path.name}: {done.n_spectra} spectra of {done.time_resolution:.3g} s, {done.n_peaks} peaks, {done.seconds:.0f} s; "
               f"{done.n_calibration_ions} of {done.n_calibration_candidates} calibration ions used, largest residual "
               f"{done.worst_calibration_ppm:.1f} ppm; {done.n_doubtful} doubtful peaks, "
               f"{done.n_unexplained} places with unexplained signal -> {done.result}")

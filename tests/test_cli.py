@@ -67,7 +67,7 @@ def folder(tmp_path_factory):
 def test_process_writes_result_and_review(folder, capsys):
     assert main(["process", str(folder / "settings.toml"), str(folder / "*.h5")]) == 0
     out = capsys.readouterr().out
-    assert "10 spectra, 8 peaks" in out and "6 of 8 calibration ions used" in out
+    assert "10 spectra of 30 s, 8 peaks" in out and "6 of 8 calibration ions used" in out
     with netCDF4.Dataset(folder / "2023.01.01-00h00m00s.fairtof.nc") as data:
         names = list(data["peak_name"][:])
         cps = np.asarray(data["cps"][:])
