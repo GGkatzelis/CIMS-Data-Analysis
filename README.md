@@ -28,7 +28,15 @@ raw file these files are written:
 
 `fairtof view` (needs PyQt6 and matplotlib: `pip install -e .[viewer]`) opens a result file in a window: the checks of each
 processing step, mass calibration, baseline and peak shape, every unit mass with the part of each fitted peak, and every
-ion with its time series and all its numbers. It reads the result file only and changes nothing.
+ion with its time series and all its numbers. It reads the result file only and changes no result and no peak table.
+
+Changes to the peak list can be tried from the viewer. On the page of a unit mass, mark what should be different: switch on
+an entry of the table that is switched off, add an ion by its formula, or switch off a listed peak; proposals come from the
+signal the fit left over. "Run the trial" writes a copy of the peak table with these changes and a copy of the settings into
+a folder next to the result (`<raw name>.trial_1`, `_2`, ...), processes the raw file again with them and opens the outcome
+in a second window, with a table of what changed at the unit masses concerned. The peak table itself is never written to:
+whoever keeps it takes a change over by hand. A better fit alone does not prove a peak; look at the remarks on each added
+peak (for instance that it cannot be told from its neighbour). The same can be done from a script, see `fairtof.trial`.
 
 The counts per second are the ions counted in each peak. No correction for duty cycle,
 detector dead time or transmission is applied.
@@ -53,6 +61,7 @@ peaks tied to their main peaks) for every spectrum.
 | `src/fairtof/history.py` | Instrument history: each file compared with the files measured before it |
 | `src/fairtof/report.py` | Quality report with figures (HTML) |
 | `src/fairtof/export.py` | Result files with provenance |
+| `src/fairtof/trial.py` | Trying a change to the peak list: trial copy of the peak table and settings, trial run, comparison |
 | `src/fairtof/results.py` | Reads a result file back: every number of an ion, the part of each peak in the averaged signal |
 | `src/fairtof/viewer/` | Window to look through a processed file (`fairtof view`); its figures also work from a script |
 | `src/fairtof/config.py`, `process.py`, `cli.py` | Settings file, one file start to finish, command line |

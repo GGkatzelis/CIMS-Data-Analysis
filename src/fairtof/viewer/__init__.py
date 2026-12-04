@@ -3,7 +3,8 @@
 It reads one result file (`fairtof.results.Result`) and nothing else: the checks
 of each processing step, the mass calibration, baseline and peak shape, every
 unit mass with the part of each fitted peak, and every ion with its time series
-and all its numbers. It changes nothing.
+and all its numbers. Changes to the peak list can be marked and tried in a folder of
+their own (`fairtof.trial`); no result and no peak table is ever changed.
 
 The window needs PyQt6 and matplotlib (``pip install fairtof[viewer]``). The
 figures themselves need only matplotlib and can be drawn from a script, see

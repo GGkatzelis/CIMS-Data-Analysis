@@ -9,13 +9,18 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolb
 from matplotlib.figure import Figure
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QAction, QColor
-from PyQt6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMainWindow, QMessageBox, QPushButton,
-                             QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMainWindow,
+                             QMessageBox, QPushButton, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout,
+                             QWidget)
 
+from fairtof import trial
+from fairtof.config import load_config
+from fairtof.export import file_sha256
+from fairtof.peaklist import ion_mass
 from fairtof.results import Result
 from fairtof.viewer import plots
 
-PAGES = ["Overview", "Mass calibration", "Baseline and peak shape", "Unit masses", "Ions", "Unexplained signal"]
+PAGES = ["Overview", "Mass calibration", "Baseline and peak shape", "Unit masses", "Ions", "Unexplained signal", "Changes to try"]
 # the page that shows what a check of this processing step is about
 PAGE_OF_STEP = {"Mass calibration": "Mass calibration", "Mass assignment": "Ions", "Peak shape": "Baseline and peak shape",
                 "Baseline": "Baseline and peak shape", "Peak list": "Unit masses", "Peak fit": "Unit masses",
@@ -104,6 +109,9 @@ class Viewer(QMainWindow):
     def __init__(self, path=None):
         super().__init__()
         self.result = None
+        self.marks = []    # the changes marked for a trial (`trial.Change`)
+        self.sources = {}  # where the raw file and the settings file of the open result are
+        self.trials = []   # the windows of the trials run from this one
         self.setWindowTitle("FAIRTOF viewer")
         self.resize(1400, 850)
         self.pages = QListWidget()
@@ -111,7 +119,7 @@ class Viewer(QMainWindow):
         self.pages.setFixedWidth(190)
         self.stack = QStackedWidget()
         for build in (self._overview_page, self._calibration_page, self._shape_page, self._unit_page, self._ion_page,
-                      self._unexplained_page):
+                      self._unexplained_page, self._changes_page):
             self.stack.addWidget(build())
         self.pages.currentRowChanged.connect(self.stack.setCurrentIndex)
         central = QWidget()
@@ -192,8 +200,21 @@ class Viewer(QMainWindow):
         self.unit_peak_table = _table()
         self.unit_peak_table.cellDoubleClicked.connect(lambda row, _: self.show_ion(self.unit_peak_table.item(row, 0).text()))
         box_layout.addWidget(self.unit_peak_table)
+        marking = QHBoxLayout()                                        # what could be changed here; nothing is changed by marking
+        self.proposal_box = QComboBox()
+        self.proposal_box.setMinimumWidth(260)
+        marking.addWidget(self.proposal_box, 2)
+        self.own_formula = QLineEdit()
+        self.own_formula.setPlaceholderText("or the formula of an ion to add, e.g. C7H7O2+")
+        self.own_formula.returnPressed.connect(self._mark_proposal)
+        marking.addWidget(self.own_formula, 1)
+        for text, action in (("Mark for a trial", self._mark_proposal), ("Mark the selected peak: switch off", self._mark_off)):
+            button = QPushButton(text)
+            button.clicked.connect(lambda _=False, action=action: action())
+            marking.addWidget(button)
+        box_layout.addLayout(marking)
         right.addWidget(box)
-        right.setSizes([560, 220])
+        right.setSizes([560, 250])
         page.addWidget(right)
         page.setSizes([400, 930])
         self.unit_mass = 0
@@ -233,6 +254,32 @@ class Viewer(QMainWindow):
         layout.addWidget(self.unexplained_table, 1)
         return page
 
+    def _changes_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        note = QLabel("<b>Changes to the peak list, marked for a trial.</b> Mark them on the page <i>Unit masses</i>. A trial writes a "
+                      "copy of the peak table with these changes into a folder of its own, processes the raw file again with it "
+                      "and opens the outcome in a second window. The peak table itself is never changed.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        self.marks_table = _table()
+        layout.addWidget(self.marks_table, 1)
+        buttons = QHBoxLayout()
+        for text, action in (("Remove the selected change", self._unmark), ("Remove all", self.clear_marks),
+                             ("Run the trial", self.run_trial)):
+            button = QPushButton(text)
+            button.clicked.connect(lambda _=False, action=action: action())
+            buttons.addWidget(button)
+        layout.addLayout(buttons)
+        self.trial_label = QLabel("No trial run yet.")
+        self.trial_label.setWordWrap(True)
+        self.trial_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.trial_label)
+        self.effect_table = _table()
+        self.effect_table.cellDoubleClicked.connect(lambda row, _: self.show_unit_mass(int(self.effect_table.item(row, 0).value)))
+        layout.addWidget(self.effect_table, 1)
+        return page
+
     # ── Loading ──────────────────────────────────────────────────────────────
 
     def _choose(self):
@@ -247,6 +294,10 @@ class Viewer(QMainWindow):
         """Open the result file ``path``; raises if it cannot be read (the file shown before then stays)."""
         result = Result.open(path)
         self.result = result
+        self.sources = {}
+        self.clear_marks()                                             # marks belong to the file they were made on
+        self.trial_label.setText("No trial run yet.")
+        fill(self.effect_table, [], [])
         a = result.attributes
         self.setWindowTitle(f"FAIRTOF viewer - {result.path.name}")
         span = (f"{str(result.time[0])[:19].replace('T', ' ')} to {str(result.time[-1])[:19].replace('T', ' ')} UTC"
@@ -355,9 +406,132 @@ class Viewer(QMainWindow):
                                     "Remarks"], rows)
         left_over = [u for u in result.unexplained if self.unit_mass - 0.3 <= u["mass"] < self.unit_mass + 0.7]
         text = f"<b>Fitted peaks at m/z {self.unit_mass}</b> (double-click one for its time series)"
+        self.proposal_box.clear()
         for u in left_over:
             text += f"<br>Unexplained signal at {u['mass']:.4f}: {u['cps']:.3g} ions per second. {u['suggestions']}"
+            for change in trial.proposals(u["suggestions"], f"{u['cps']:.3g} cps unexplained at {u['mass']:.4f}"):
+                self.proposal_box.addItem(f"{change}: {change.reason}", change)
+        if not self.proposal_box.count():
+            self.proposal_box.addItem("no proposal at this unit mass", None)
         self.unit_label.setText(text)
+
+    # ── Marking changes and trying them ──────────────────────────────────────
+
+    def mark(self, change):
+        """Put ``change`` (a `trial.Change`) on the list of changes to try; one that is on it already is not added again."""
+        if not any((kept.action, kept.what) == (change.action, change.what) for kept in self.marks):
+            self.marks.append(change)
+            self._fill_marks()
+        self.statusBar().showMessage(f"Marked for a trial: {change}. {len(self.marks)} marked; see the page 'Changes to try'.")
+
+    def _mark_proposal(self):
+        """Mark the formula typed in, if any, else the proposal chosen in the list."""
+        formula = self.own_formula.text().strip()
+        if formula:
+            try:
+                mass = ion_mass(formula)
+            except ValueError as problem:
+                QMessageBox.warning(self, "FAIRTOF viewer", f"{formula} cannot be read as the formula of an ion:\n{problem}")
+                return
+            self.own_formula.clear()
+            self.mark(trial.Change("add", formula, f"typed in at m/z {self.unit_mass}; its m/z is {mass:.4f}"))
+        elif self.proposal_box.currentData() is not None:
+            self.mark(self.proposal_box.currentData())
+
+    def _mark_off(self):
+        rows = self.unit_peak_table.selectionModel().selectedRows()
+        if rows:
+            name = self.unit_peak_table.item(rows[0].row(), 0).text()
+            self.mark(trial.Change("switch off", name, f"marked at m/z {self.unit_mass}"))
+        else:
+            self.statusBar().showMessage("Select a peak in the table of fitted peaks first.")
+
+    def _unmark(self):
+        rows = self.marks_table.selectionModel().selectedRows()
+        if rows:
+            del self.marks[int(self.marks_table.item(rows[0].row(), 0).value)]
+            self._fill_marks()
+
+    def clear_marks(self):
+        """Take every change off the list."""
+        self.marks = []
+        self._fill_marks()
+
+    def _fill_marks(self):
+        fill(self.marks_table, ["No.", "Change", "Name or formula", "Why"],
+             [[_Cell(str(k + 1), k), change.action, change.what, change.reason] for k, change in enumerate(self.marks)])
+        self.marks_table.setSortingEnabled(False)
+        self.pages.item(PAGES.index("Changes to try")).setText(f"Changes to try ({len(self.marks)})" if self.marks
+                                                                else "Changes to try")
+
+    def _source(self, attribute, checksum, title, pattern):
+        """Return the raw file or settings file of the open result: found nearby, else asked for; None if not given."""
+        if attribute not in self.sources:
+            name = str(self.result.attributes.get(attribute, ""))
+            found = trial.find_nearby(name, self.result.path.parent, checksum) if name else None
+            if found is None:
+                chosen, _ = QFileDialog.getOpenFileName(self, f"{title} ({name})", str(self.result.path.parent), pattern)
+                if not chosen:
+                    return None
+                found = Path(chosen)
+            self.sources[attribute] = found
+        return self.sources[attribute]
+
+    def run_trial(self):
+        """Try the marked changes: write the trial files, process the raw file again, show the outcome.
+
+        Returns the window of the trial result, or None if there was nothing to
+        try or it could not be done. The window stays busy while the file is
+        processed (about as long as the first time).
+        """
+        result = self.result
+        if result is None or not self.marks:
+            self.statusBar().showMessage("Nothing is marked for a trial.")
+            return None
+        settings = self._source("settings_file", None, "Settings file this result was processed with", "Settings (*.toml)")
+        raw = settings and self._source("raw_file", result.attributes.get("raw_file_sha256"), "Raw file of this result",
+                                        "Raw files (*.h5)")
+        if not settings or not raw:
+            return None
+        folder = trial.new_trial_folder(result.path)
+        self.statusBar().showMessage(f"Processing {raw.name} with {len(self.marks)} changes ...")
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        QApplication.processEvents()
+        try:
+            trial_settings, notes = trial.write_trial(settings, self.marks, folder)
+            after = Result.open(trial.run_trial(raw, trial_settings))
+            table_differs = file_sha256(load_config(settings).peak_table) != result.attributes.get("peak_table_sha256")
+        except Exception as problem:
+            self.sources = {}                                          # asked for again next time: a wrong file may be why
+            QMessageBox.warning(self, "FAIRTOF viewer", f"The trial could not be run:\n{problem}")
+            self.statusBar().showMessage("The trial could not be run.")
+            return None
+        finally:
+            QApplication.restoreOverrideCursor()
+        found = trial.effect(result, after)
+        was, now = found["not_reproduced"]
+        warnings = []
+        if trial.settings_changed(result, settings):
+            warnings.append(f"{settings.name} has been changed since this result was processed")
+        if table_differs:
+            warnings.append("the peak table has been changed since this result was processed")
+        self.trial_label.setText(
+            f"<b>Trial in {folder}</b><br>" + "<br>".join(notes)
+            + f"<br>Signal not reproduced at unit masses with listed peaks: {100 * was:.1f} % before, {100 * now:.1f} % in the trial. "
+            f"Places with unexplained signal: {found['unexplained'][0]} before, {found['unexplained'][1]} in the trial."
+            + "".join(f"<br><b>Note:</b> {text}; the trial differs from this result in that too." for text in warnings)
+            + f"<br>The peak table is unchanged. The table of the trial is {trial.TABLE_NAME} in that folder."
+            "<br><b>Unit masses whose peaks changed</b> (double-click to see one here; the second window shows the trial)")
+        fill(self.effect_table, ["m/z", "ions per second", "not reproduced before, %", "in the trial, %", "added", "removed",
+                                 "fitted in both"],
+             [[number_cell(row["unit_mass"], ".0f"), number_cell(row["signal"], ".4g"), number_cell(100 * row["before"], ".1f"),
+               number_cell(100 * row["after"], ".1f"), row["added"], row["removed"], row["kept"]] for row in found["rows"]])
+        window = Viewer(after.path)
+        window.setWindowTitle(f"FAIRTOF viewer - TRIAL {folder.name}")
+        window.show()
+        self.trials.append(window)
+        self.statusBar().showMessage(f"Trial written to {folder}")
+        return window
 
     def _ion_chosen(self):
         rows = self.ion_table.selectionModel().selectedRows()

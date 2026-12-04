@@ -46,7 +46,7 @@ TARGETS = [
     "src/fairtof/masscal.py", "src/fairtof/baseline.py", "src/fairtof/peakshape.py", "src/fairtof/fit.py",
     "src/fairtof/peaklist.py", "src/fairtof/process.py", "src/fairtof/config.py", "src/fairtof/evaluation.py",
     "src/fairtof/diagnostics.py", "src/fairtof/export.py", "src/fairtof/io/tofdaq.py",
-    "src/fairtof/results.py", "src/fairtof/history.py",
+    "src/fairtof/results.py", "src/fairtof/history.py", "src/fairtof/trial.py",
 ]
 # fast tests first: most mutants are killed within seconds and the run stops at the first failure
 TESTS = [
@@ -54,7 +54,7 @@ TESTS = [
     "tests/test_mutation_survivors.py", "tests/test_properties.py", "tests/test_edge_cases.py", "tests/test_regression_pins.py",
     "tests/test_calibrant_selection.py", "tests/test_masscal_fit.py", "tests/test_diagnostics.py", "tests/test_cli.py",
     "tests/test_peakshape.py", "tests/test_evaluation.py", "tests/test_fit.py",
-    "tests/test_history.py", "tests/test_results.py", "tests/test_rare_paths.py",
+    "tests/test_history.py", "tests/test_results.py", "tests/test_rare_paths.py", "tests/test_trial.py",
 ]
 
 CMP = {ast.Lt: ast.LtE, ast.LtE: ast.Lt, ast.Gt: ast.GtE, ast.GtE: ast.Gt, ast.Eq: ast.NotEq, ast.NotEq: ast.Eq}
