@@ -24,7 +24,9 @@ from fairtof.peaklist import candidate_formulas
 class Unexplained:
     """Signal the fit left over.
 
-    mass : m/z of the leftover peak (uncertain by a fraction of the peak width).
+    mass : m/z of the leftover peak: where a peak of the local shape takes up most of the
+        residual. A misfit of a neighbouring peak shifts it, so it is less sure than the
+        mass of a peak standing alone.
     cps, sigma : its size as a file average and the counting uncertainty of that.
     nearest, distance_fwhm : name of the nearest fitted peak and how far away it is.
     switched_off : names of table entries that are switched off and lie at this mass.
@@ -77,27 +79,34 @@ def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0
     variance = np.clip(fit.mean_model + fit.mean_baseline, 0.0, None) * fit.units_per_ion / len(fit.time)
     fitted = np.concatenate(([0.0], np.cumsum(fit.mean_model)))
 
+    def probe(mass):
+        """Size of a peak at ``mass`` in the residual: (mass, area, sigma, fitted signal nearby, width, own sigma) or None."""
+        width = mass / float(model_shape.resolution(mass))
+        position = float(cal.bin(mass))
+        fwhm = float(cal.bin(mass + width / 2.0) - cal.bin(mass - width / 2.0))
+        first, last = int(position - 3.0 * fwhm), int(position + 3.0 * fwhm) + 2
+        if first < 0 or last > n_bins:
+            return None
+        shape = model_shape.shape(round(mass))  # the shape changes slowly with mass
+        unit = shape((np.arange(first, last) - position) / fwhm) / (fwhm * shape.area_per_height)
+        norm = unit @ unit
+        area = (residual[first:last] @ unit) / norm
+        sigma = np.sqrt(variance[first:last] @ unit**2) / norm
+        a, b = max(int(position - 1.5 * fwhm), 0), min(int(position + 1.5 * fwhm) + 1, n_bins)
+        # the uncertainty of the leftover itself: its own ions count too (sigma is the scatter if nothing were there)
+        own = np.sqrt((variance[first:last] + max(area, 0.0) * unit * fit.units_per_ion / len(fit.time)) @ unit**2) / norm
+        return mass, area, sigma, fitted[b] - fitted[a], width, own
+
     # Walk along the mass axis in steps of a quarter peak width.
     low_mass = max(float(cal.mass(1.0)) if np.isfinite(cal.mass(1.0)) else 1.0, 10.0)
     high_mass = float(cal.mass(n_bins - 2))
     found = []
     mass = low_mass
     while mass < high_mass:
-        width = mass / float(model_shape.resolution(mass))
-        position = float(cal.bin(mass))
-        fwhm = float(cal.bin(mass + width / 2.0) - cal.bin(mass - width / 2.0))
-        first, last = int(position - 3.0 * fwhm), int(position + 3.0 * fwhm) + 2
-        if first >= 0 and last <= n_bins:
-            shape = model_shape.shape(round(mass))  # the shape changes slowly with mass
-            unit = shape((np.arange(first, last) - position) / fwhm) / (fwhm * shape.area_per_height)
-            norm = unit @ unit
-            area = (residual[first:last] @ unit) / norm
-            sigma = np.sqrt(variance[first:last] @ unit**2) / norm
-            a, b = max(int(position - 1.5 * fwhm), 0), min(int(position + 1.5 * fwhm) + 1, n_bins)
-            # the uncertainty of the leftover itself: its own ions count too (sigma is the scatter if nothing were there)
-            own = np.sqrt((variance[first:last] + max(area, 0.0) * unit * fit.units_per_ion / len(fit.time)) @ unit**2) / norm
-            found.append((mass, area, sigma, fitted[b] - fitted[a], width, own))
-        mass += 0.25 * width
+        place = probe(mass)
+        if place is not None:
+            found.append(place)
+        mass += 0.25 * place[4] if place is not None else 0.25 * mass / float(model_shape.resolution(mass))
     if not found:
         return []
     mass, area, sigma, nearby, width, own_sigma = np.array(found).T
@@ -123,6 +132,23 @@ def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0
     for i in np.argsort(-significance):
         if keep[i] and all(abs(mass[i] - mass[j]) > 1.5 * width[i] for j in chosen):
             chosen.append(i)
+
+    # The walk finds a place to a quarter of a peak width. Between its neighbours on the walk the
+    # mass is now settled: where a peak of the local shape takes up most of the residual.
+    for i in chosen:
+        offsets = np.linspace(-0.25, 0.25, 21)
+        trials = [probe(mass[i] + offset * width[i]) for offset in offsets]
+        sizes = np.array([trial[1] if trial is not None else -np.inf for trial in trials])
+        best = int(np.argmax(sizes))
+        shift = 0.0
+        if 0 < best < len(sizes) - 1 and np.all(np.isfinite(sizes[best - 1 : best + 2])):
+            left, top, right = sizes[best - 1 : best + 2]
+            bend = left - 2.0 * top + right
+            shift = 0.5 * (left - right) / bend if bend < 0 else 0.0  # the top of the parabola through the three
+        finer = probe(mass[i] + (offsets[best] + shift * (offsets[1] - offsets[0])) * width[i])
+        if finer is not None and finer[1] >= sizes[best]:
+            trials[best] = finer
+        mass[i], area[i], _, _, _, own_sigma[i] = trials[best]
 
     listed = np.asarray(fit.masses)
     names = peak_list.names if peak_list is not None else [f"{m:.4f}" for m in listed]

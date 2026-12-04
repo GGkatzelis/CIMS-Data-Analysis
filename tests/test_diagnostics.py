@@ -55,6 +55,32 @@ def test_unlisted_peak_is_reported_with_its_likely_identity(fit):
     assert found.nearest == "calibrant 59" and found.distance_fwhm > 100
 
 
+def test_the_mass_of_a_left_over_peak_is_found_far_better_than_the_step_of_the_search(fit):
+    # the search walks in steps of a quarter peak width (113 ppm here); the mass is then settled between the steps
+    found = unexplained_signal(fit, LISTED)[0]
+    assert abs(found.mass / UNLISTED - 1.0) * 1e6 < 10.0
+    assert found.cps == pytest.approx(400.0 / 30.0, rel=0.03)
+    assert found.formulas[0][0] == "C4H9O+" and abs(found.formulas[0][2]) < 10.0
+
+
+def test_left_over_peaks_anywhere_between_the_steps_get_their_mass():
+    # five strong unlisted ions at masses that have nothing to do with the steps of the search
+    ions = ["C3H5O+", "C5H9+", "C6H7+", "C7H9+", "C8H11+"]
+
+    class Raw(FakeRaw):
+        def __init__(self):
+            super().__init__()
+            self._expected = synthetic_spectrum(N, CAL.p1, CAL.p2, CALIBRANTS + PRESENT + [(ion_mass(i), 3000.0) for i in ions],
+                                                2200.0, baseline=0.08)
+
+    report = unexplained_signal(fit_file(Raw(), LISTED.masses, [m for m, _ in CALIBRANTS], model="sqrt"), LISTED)
+    for ion in ions:
+        nearest = min(report, key=lambda item: abs(item.mass - ion_mass(ion)))
+        assert abs(nearest.mass / ion_mass(ion) - 1.0) * 1e6 < 5.0, ion
+        assert nearest.cps == pytest.approx(100.0, rel=0.02)
+        assert nearest.formulas[0][0] == ion
+
+
 def test_nothing_is_reported_when_the_list_is_complete():
     complete = PeakList(tuple(sorted(LISTED.peaks + (Peak("butanone", "C4H9O+", UNLISTED),), key=lambda p: p.mass)))
     result = fit_file(FakeRaw(), complete.masses, [m for m, _ in CALIBRANTS], model="sqrt")
