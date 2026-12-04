@@ -43,6 +43,7 @@ def _process(arguments):
               f"{done.n_calibration_ions} of {done.n_calibration_candidates} calibration ions used, largest residual "
               f"{done.worst_calibration_ppm:.1f} ppm; {done.n_doubtful} doubtful peaks, "
               f"{done.n_unexplained} places with unexplained signal -> {done.result}")
+        print(f"  {done.delivery}")
         for check in done.checks:
             if check.passed is False:
                 print(f"  look at: {check.step}: {check.question} {check.result} (limit {check.limit})")
@@ -93,6 +94,10 @@ def _extend(arguments):
         print(f"peaks: {len(done.before.names)} -> {len(done.after.names)}; unexplained signal: "
               f"{sum(u['cps'] for u in done.before.unexplained):.0f} -> {sum(u['cps'] for u in done.after.unexplained):.0f} cps; "
               f"not reproduced: {_not_reproduced(done.before) * 100:.2f} -> {_not_reproduced(done.after) * 100:.2f} %")
+        if any(c.alike is not None for c in done.kept):
+            unsure = sum(1 for c in done.kept if c.alike)
+            print(f"identity: {kept - unsure} are the only ion of the library within one peak width; {unsure} are ambiguous "
+                  f"(another library ion lies within one peak width; see the column 'identity')")
         print(f"proposed table: {done.table}")
         print(f"file processed with it: {done.result}")
     print(f"every candidate with its verdict: {done.folder / PROPOSAL_NAME}")

@@ -12,7 +12,7 @@ import numpy as np
 import fairtof
 
 from fairtof.diagnostics import peak_checks, unexplained_signal
-from fairtof.evaluation import evaluate
+from fairtof.evaluation import delivery_status, evaluate
 from fairtof.export import write_evaluation, write_peak_checks, write_result, write_unexplained
 from fairtof.fit import fit_file
 from fairtof.history import compare, history_path, read_history, summary, update_history
@@ -37,6 +37,7 @@ class Processed:
     checks: tuple = ()
     n_calibration_ions: int = 0
     n_calibration_candidates: int = 0
+    delivery: str = ""  # `evaluation.delivery_status` of the checks
 
 
 def load_peak_list(config):
@@ -157,4 +158,5 @@ def process_file(raw_path, config, output_directory=None, report=None):
         worst = float(np.nanmax(np.abs(residual))) if np.any(np.isfinite(residual)) else float("nan")
         return Processed(target, review_files, raw.n_spectra, len(peak_list), time.perf_counter() - started, worst,
                          sum(1 for check in checks if check.remarks), n_unexplained,
-                         tuple(evaluation.checks), len(calibration_ions), len(names))
+                         tuple(evaluation.checks), len(calibration_ions), len(names),
+                         delivery_status(evaluation.checks))

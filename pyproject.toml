@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]      # 77: the SPDX licence string below (PEP 639)
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,7 +8,8 @@ version = "0.0.1"
 description = "FAIR processing of CIMS / PTR-ToF-MS data: raw spectra to counts per second per formula"
 readme = "README.md"
 requires-python = ">=3.11"
-# License: to be decided; do not publish a release before it is set.
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
 dependencies = ["numpy>=1.26", "scipy>=1.11", "h5py>=3.9", "netCDF4>=1.6"]
 
 [project.scripts]

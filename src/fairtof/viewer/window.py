@@ -319,7 +319,8 @@ class Viewer(QMainWindow):
             f"<b>{result.path.name}</b><br>raw file {a.get('raw_file', '?')}, instrument {a.get('instrument', '') or '?'}, "
             f"reagent ion {a.get('reagent_ion', '') or '?'}<br>{len(result.time)} spectra, {span}; {len(result.names)} peaks; "
             f"settings {a.get('settings_file', '?')}, peak table {a.get('peak_table', '?')}<br>"
-            f"processed {a.get('created', '?')} with {a.get('software', '?')}; {a.get('processing_level', '')}")
+            f"processed {a.get('created', '?')} with {a.get('software', '?')}; {a.get('processing_level', '')}"
+            + (f"<br><b>{a['delivery']}</b>" if a.get("delivery") else ""))
         self._fill_checks()
         self._fill_candidates()
         self.calibration_plot.draw(plots.draw_calibration, result)

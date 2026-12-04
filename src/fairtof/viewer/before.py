@@ -297,6 +297,7 @@ class BeforeRun(QWidget):
                 self.results.append(done.result)
                 self._say(f"{raw_path.name}: {done.n_spectra} spectra, {done.n_peaks} peaks, {done.seconds:.0f} s; "
                           f"{done.n_doubtful} doubtful peaks, {done.n_unexplained} places with unexplained signal -> {done.result}")
+                self._say(f"  {done.delivery}")
                 for check in done.checks:
                     if check.passed is False:
                         self._say(f"  look at: {check.step}: {check.question} {check.result} (limit {check.limit})")

@@ -20,6 +20,7 @@ import netCDF4
 import numpy as np
 
 import fairtof
+from fairtof.evaluation import delivery_status
 
 
 def file_sha256(path):
@@ -183,6 +184,7 @@ def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ion
                 variable(name, ("peak",), [getattr(p, field) for p in evaluation.peaks], units, text)
             variable("peak_position_measured", ("peak",), [float(p.independent) for p in evaluation.peaks], "1",
                      "1 if the peak is strong and separate enough for its position and width to be measured, else 0")
+            data.delivery = delivery_status(evaluation.checks)
             data.createDimension("check", len(evaluation.checks))
             for name, field, text in [("check_step", "step", "processing step the check belongs to"), ("check_question", "question", "what was tested"),
                                       ("check_result", "result", "what was found"), ("check_limit", "limit", "limit applied")]:

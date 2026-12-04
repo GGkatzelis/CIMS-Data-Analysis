@@ -39,7 +39,7 @@ from __future__ import annotations
 
 import csv
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -107,6 +107,16 @@ class Candidate:
     fitted_cps: float = float("nan")
     unit_before: float = float("nan")
     unit_after: float = float("nan")
+    alike: tuple | None = None  # other library ions within one peak width of the peak, as (formula, ppm); None: not looked up
+
+    @property
+    def identity(self):
+        """How sure the formula of a proposed peak is, judged by what else the ion library knows at this place."""
+        if self.alike is None:
+            return ""
+        if not self.alike:
+            return "the only ion of the library within one peak width"
+        return f"ambiguous: {len(self.alike)} other ion{'s' if len(self.alike) > 1 else ''} of the library within one peak width"
 
 
 @dataclass(frozen=True)
@@ -350,7 +360,7 @@ def propose(result_path, folder=None, limits=None, settings=None, raw_file=None,
     current, accepted, judged, decided, left = (before if whole_file else Local(before)), [], [], set(), []
 
     known = load_config(settings).library
-    library = read_library(known) if known and not whole_file else None
+    library = read_library(known) if known else None
 
     def run(changes, where, state, units):
         trial_settings, _ = trial.write_trial(settings, changes, where)
@@ -399,6 +409,8 @@ def propose(result_path, folder=None, limits=None, settings=None, raw_file=None,
         table, result = folder / trial.TABLE_NAME, after.path
         left = candidates(after, decided, limits)[1]
     current = after
+    if library is not None:  # a better fit shows that there is signal, not which ion it is: name what else it could be
+        judged = [replace(c, alike=alike(library, c.mass, after.fwhm(c.mass))) if c.kept else c for c in judged]
     _write(folder / PROPOSAL_NAME, judged, left)
     (folder / LIMITS_NAME).write_text("\n".join([
         f"Proposal for {before.path.name}, made with fairtof {fairtof.__version__}",
@@ -411,8 +423,17 @@ def propose(result_path, folder=None, limits=None, settings=None, raw_file=None,
         "",
         "Fixed by the method, not by a limit: candidates come from switched-off rows of the peak table and from the",
         "ion library only; a peak with a remark of the review, or one that makes a neighbour doubtful, is not kept.",
+        "",
+        "A kept peak says that there is signal which the fit reproduces better with it. It does not say which ion it is:",
+        "the column 'identity' marks as ambiguous every peak for which the ion library knows another ion within one peak",
+        "width. Such a formula stands for the signal of all of them.",
         ""]), encoding="utf-8")
     return Proposal(folder, table, result, tuple(judged), tuple(left), before, current, limits)
+
+
+def alike(library, mass, width):
+    """Return the ions of ``library`` within ``width`` of ``mass``, the ion at ``mass`` itself apart, as (formula, ppm)."""
+    return tuple((formula, ppm) for formula, _, ppm in library.near(mass, width) if abs(ppm) > 1.0)
 
 
 def _write(path, judged, left):
@@ -422,11 +443,13 @@ def _write(path, judged, left):
     with open(path, "w", newline="", encoding="utf-8") as stream:
         out = csv.writer(stream)
         out.writerow(["decision", "change", "peak", "mz", "cps", "left_over_mz", "left_over_cps", "unit_mass_not_reproduced_before_%",
-                      "unit_mass_not_reproduced_with_it_%", "reason", "other_library_ions_at_this_place"])
+                      "unit_mass_not_reproduced_with_it_%", "reason", "other_library_ions_at_this_place",
+                      "identity", "library_ions_within_one_peak_width"])
         for c in sorted(judged, key=lambda c: (not c.kept, -c.cps)):
             out.writerow(["proposed" if c.kept else "not proposed", str(c.change), c.name, number(c.mass, ".5f"), number(c.fitted_cps, ".4g"),
                           f"{c.place:.4f}", f"{c.cps:.4g}", number(c.unit_before * 100, ".1f"), number(c.unit_after * 100, ".1f"),
-                          c.verdict.split(": ", 1)[1], ", ".join(c.others)])
+                          c.verdict.split(": ", 1)[1], ", ".join(c.others), c.identity,
+                          ", ".join(f"{formula} ({ppm:+.0f} ppm)" for formula, ppm in c.alike or ())])
         for mass, cps, why in sorted(left, key=lambda item: -item[1]):
-            out.writerow(["no candidate", "", "", "", "", f"{mass:.4f}", f"{cps:.4g}", "", "", why, ""])
+            out.writerow(["no candidate", "", "", "", "", f"{mass:.4f}", f"{cps:.4g}", "", "", why, "", "", ""])
     return path

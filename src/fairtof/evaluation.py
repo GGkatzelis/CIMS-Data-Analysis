@@ -93,6 +93,24 @@ class Check:
     passed: bool | None  # None: could not be tested
 
 
+NOT_FOR_DELIVERY = "not for delivery"
+
+
+def delivery_status(checks):
+    """Return what the checks say about passing a result on: "for delivery ..." or "not for delivery: ...".
+
+    A result is marked not for delivery if a check is outside its limit. The mark is a
+    statement in the result file; nothing is held back by it.
+    """
+    outside = [check.step for check in checks if check.passed is False]
+    untested = sum(1 for check in checks if check.passed is None)
+    note = f"; {untested} could not be tested" if untested else ""
+    if not outside:
+        return f"for delivery: no check outside its limit{note}"
+    steps = ", ".join(dict.fromkeys(outside))
+    return f"{NOT_FOR_DELIVERY}: {len(outside)} check{'s' if len(outside) > 1 else ''} outside the limit ({steps}){note}"
+
+
 @dataclass(frozen=True)
 class Evaluation:
     """Result of `evaluate`.

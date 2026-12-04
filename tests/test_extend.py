@@ -206,6 +206,7 @@ def test_the_command_says_what_was_proposed_and_where_it_is(processed, tmp_path,
     assert "round 1: 3 candidates tried, 3 kept" in out and "3 peaks proposed, 0 tried and not proposed" in out
     assert "peaks: 6 -> 9" in out and str(tmp_path / "cli" / trial.TABLE_NAME) in out
     assert "The peak table itself is unchanged." in out
+    assert "identity: 3 are the only ion of the library within one peak width; 0 are ambiguous" in out
     assert main(["extend", str(tmp_path / "missing.nc")]) == 2
     assert "no such result file" in capsys.readouterr().err
 
@@ -313,3 +314,52 @@ def test_the_unit_masses_of_a_candidate_are_its_own_and_the_two_above():
     assert units_of([Candidate(trial.Change("switch on", "Some_row"), 122.9, 1.0)]) == {123, 124, 125}   # 122.9 belongs to m/z 123
     both = units_of([Candidate(trial.Change("add", "C7H8+"), 92.06, 1.0), Candidate(trial.Change("add", "CH5N2+"), 45.05, 1.0)])
     assert both == {45, 46, 47, 92, 93, 94} and units_of([]) == set()
+
+
+# ── Which ion it is ──────────────────────────────────────────────────
+
+def test_other_library_ions_within_one_peak_width_are_named_with_their_distance():
+    from fairtof.library import Library
+
+    masses = np.array([92.0495, 92.062052, 92.0626, 92.09])
+    library = Library(("A+", "C7H8+", "B+", "C+"), masses, ((), (), (), ()))
+    found = extend.alike(library, 92.062052, 0.02)
+    assert [formula for formula, _ in found] == ["B+", "A+"]             # closest first; the ion itself and C+ (too far) are not named
+    assert found[0][1] == pytest.approx((92.0626 / 92.062052 - 1) * 1e6) and found[1][1] < 0
+    assert extend.alike(library, 92.062052, 0.0004) == ()
+
+
+def test_the_identity_of_a_peak_is_said_in_words():
+    change = trial.Change("add", "C7H8+")
+    assert Candidate(change, 92.06, 1.0).identity == ""                  # not looked up: nothing is claimed
+    assert Candidate(change, 92.06, 1.0, alike=()).identity == "the only ion of the library within one peak width"
+    assert Candidate(change, 92.06, 1.0, alike=(("A+", 5.0),)).identity == "ambiguous: 1 other ion of the library within one peak width"
+    assert Candidate(change, 92.06, 1.0, alike=(("A+", 5.0), ("B+", -9.0))).identity.startswith("ambiguous: 2 other ions ")
+
+
+def test_a_proposal_says_for_each_kept_peak_whether_the_library_knows_another_ion_there(processed, proposal, tmp_path, monkeypatch, capsys):
+    done, _ = proposal
+    assert all(c.alike == () for c in done.kept) and all(c.alike is None for c in done.candidates if not c.kept)
+    with open(done.folder / extend.PROPOSAL_NAME, newline="", encoding="utf-8") as stream:
+        rows = list(csv.DictReader(stream))
+    assert all(row["identity"] == "the only ion of the library within one peak width" and row["library_ions_within_one_peak_width"] == ""
+               for row in rows if row["decision"] == "proposed")
+    assert all(row["identity"] == "" for row in rows if row["decision"] != "proposed")
+    assert "does not say which ion it is" in (done.folder / extend.LIMITS_NAME).read_text(encoding="utf-8")
+
+    read = extend.read_library
+
+    def with_a_neighbour(paths):                                          # the same library with one more ion beside C7H8+
+        library = read(paths)
+        width = done.after.fwhm(92.06)
+        at = int(np.searchsorted(library.masses, 92.062052 - 0.6 * width))
+        return type(library)(library.formulas[:at] + ("C6H6N+",) + library.formulas[at:],
+                             np.insert(library.masses, at, 92.062052 - 0.6 * width), library.sources[:at] + ((),) + library.sources[at:])
+
+    monkeypatch.setattr(extend, "read_library", with_a_neighbour)
+    assert main(["extend", str(processed), "-o", str(tmp_path / "beside")]) == 0
+    assert "identity: 2 are the only ion of the library within one peak width; 1 are ambiguous" in capsys.readouterr().out
+    with open(tmp_path / "beside" / extend.PROPOSAL_NAME, newline="", encoding="utf-8") as stream:
+        toluene = next(row for row in csv.DictReader(stream) if row["change"] == "add C7H8+")
+    assert toluene["decision"] == "proposed" and toluene["identity"] == "ambiguous: 1 other ion of the library within one peak width"
+    assert toluene["library_ions_within_one_peak_width"].startswith("C6H6N+ (-")
