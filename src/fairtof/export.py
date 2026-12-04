@@ -53,11 +53,13 @@ def _safe_name(name, taken):
 
 
 def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ions=None, selection=None, candidates=None,
-                 evaluation=None, unexplained=None, alternatives=None):
+                 evaluation=None, unexplained=None, alternatives=None, identities=None):
     """Write the NetCDF result file for one raw file and return its path.
 
     ``alternatives`` are, for each peak, the other ions of the ion library that it
-    could be as well (`library.Library.alternatives`), if a library was looked up.
+    could be as well (`library.Library.alternatives`), if a library was looked up,
+    and ``identities`` what the tests of position and isotope ratio say about each
+    peak (`identity.identify`).
 
     ``raw`` is the open raw file, ``fit`` the result of `fit.fit_file`, ``peak_list``
     the fitted `peaklist.PeakList`, ``config`` the `config.Config` of the run and
@@ -138,6 +140,21 @@ def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ion
             _text_variable(data, "peak_alternatives", "peak", [alternatives_text(found) for found in alternatives],
                            "other ions of the ion library within one peak width that have no peak of their own: at this "
                            "resolution the peak holds their signal too; empty if there is none")
+        if identities is not None:
+            for name, field, units, text in [
+                    ("peak_position_uncertainty", "position_sigma_ppm", "ppm", "uncertainty of the measured position (peak_mass_error): counting and mass axis"),
+                    ("peak_isotope_ratio", "isotope_ratio", "1", "measured ratio of the isotope peak to the peak; missing if it could not be measured"),
+                    ("peak_isotope_ratio_uncertainty", "isotope_sigma", "1", "uncertainty of that ratio"),
+                    ("peak_isotope_step", "isotope_step", "1", "how many units above the peak the measured isotope peak lies; 0 if none was measured")]:
+                variable(name, ("peak",), [float(getattr(item, field)) for item in identities], units, text)
+            variable("peak_isotope_ratio_expected", ("peak",),
+                     [item.listed.expected_ratio if item.listed is not None else np.nan for item in identities], "1",
+                     "isotope ratio that the formula of the peak gives at that step")
+            _text_variable(data, "peak_identity", "peak", [item.text for item in identities],
+                           "what measured position and isotope ratio say about which ion the peak is, the other ions of the "
+                           "library at this place included; empty if neither could be measured")
+            _text_variable(data, "peak_isotope_note", "peak", [item.isotope_note for item in identities],
+                           "why the isotope ratio was not measured; empty if it was")
         if checks is not None:
             _text_variable(data, "peak_remarks", "peak", ["; ".join(c.remarks) for c in checks],
                            "doubts about the peak from the review of this file; empty if none")
@@ -270,17 +287,19 @@ def write_unexplained(path, report):
     return Path(path)
 
 
-def write_peak_checks(path, checks, alternatives=None):
+def write_peak_checks(path, checks, alternatives=None, identities=None):
     """Write the list from `diagnostics.peak_checks` as a CSV file; ``alternatives`` as for `write_result`."""
     with open(path, "w", newline="", encoding="utf-8") as stream:
         out = csv.writer(stream)
         out.writerow(["name", "mass", "mean_cps", "mean_cps_uncertainty", "separation_fwhm", "uncertainty_inflation",
                       "nearest_fitted_peak", "correlation_with_it", "remarks"]
-                     + (["library_ions_within_one_peak_width"] if alternatives is not None else []))
+                     + (["library_ions_within_one_peak_width"] if alternatives is not None else [])
+                     + (["tests_of_identity", "isotope_ratio_not_measured_because"] if identities is not None else []))
         for k, c in enumerate(checks):
             out.writerow([c.name, f"{c.mass:.5f}", f"{c.mean_cps:.4g}", f"{c.mean_sigma:.2g}", f"{c.separation:.2f}",
                           f"{c.inflation:.2f}", c.neighbour, "" if np.isnan(c.correlation) else f"{c.correlation:.2f}",
-                          "; ".join(c.remarks)] + ([alternatives_text(alternatives[k])] if alternatives is not None else []))
+                          "; ".join(c.remarks)] + ([alternatives_text(alternatives[k])] if alternatives is not None else [])
+                         + ([identities[k].text, identities[k].isotope_note] if identities is not None else []))
     return Path(path)
 
 

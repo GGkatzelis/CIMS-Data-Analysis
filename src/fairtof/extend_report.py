@@ -52,6 +52,11 @@ def _p(text):
     return f"<p>{html.escape(text)}</p>"
 
 
+def _tests(result, name):
+    """What the tests of `fairtof.identity` say about the peak ``name`` of ``result`` ("" if nothing, or if it is not there)."""
+    return result.identity[result.index(name)] if name in result.names else ""
+
+
 def _outside(result):
     return [check for check in result.checks if check["passed"] is False]
 
@@ -89,12 +94,13 @@ def write_proposal_report(path, proposal):
         share = sum(np.nan_to_num(c.fitted_cps) for c in unsure) / total if total else 0.0
         text = _p(f"{len(unsure)} of the {len(looked_up)} proposed peaks ({100 * share:.0f} % of their signal) are ambiguous: the ion "
                   "library knows another ion within one peak width that has no peak of its own. At this resolution such a "
-                  "peak holds the signal of all of them; its formula names the group, not one ion.")
+                  "peak holds the signal of all of them; its formula names the group, not one ion. Where the position of the "
+                  "peak or its isotope ratio could be measured, the last column says which of them these rule out.")
         if unsure:
             text += "<div class=wrap>" + _table(
-                ["Peak", "m/z", "cps", "stands for"],
-                [(c.name, f"{c.mass:.4f}", f"{c.fitted_cps:.3g}", " or ".join([c.name] + [formula for formula, _ in c.alike]))
-                 for c in unsure], numeric=(1, 2)) + "</div>"
+                ["Peak", "m/z", "cps", "stands for", "what measured position and isotope ratio say"],
+                [(c.name, f"{c.mass:.4f}", f"{c.fitted_cps:.3g}", " or ".join([c.name] + [formula for formula, _ in c.alike]),
+                  _tests(after, c.name)) for c in unsure], numeric=(1, 2)) + "</div>"
     else:
         text = _p("No ion library was looked up, so nothing can be said about which other ions lie at the proposed peaks."
                   if kept else "No peak is proposed.")
@@ -139,9 +145,9 @@ def write_proposal_report(path, proposal):
 
     sections.append(("The proposed peaks", "<div class=wrap>" + _table(
         ["Peak", "change to the table", "m/z", "cps", "unit mass not reproduced before (%)", "with it (%)",
-         "other library ions within one peak width"],
+         "other library ions within one peak width", "what measured position and isotope ratio say"],
         [(c.name, str(c.change), f"{c.mass:.4f}", f"{c.fitted_cps:.3g}", f"{100 * c.unit_before:.1f}", f"{100 * c.unit_after:.1f}",
-          alternatives_text(c.alike or ())) for c in kept], numeric=(2, 3, 4, 5)) + "</div>" if kept else _p("None.")))
+          alternatives_text(c.alike or ()), _tests(after, c.name)) for c in kept], numeric=(2, 3, 4, 5)) + "</div>" if kept else _p("None.")))
     Path(path).write_text(_page(f"Proposal for the peak list: {before.path.name}",
                                 f"made with fairtof {fairtof.__version__}; the peak table itself is unchanged", sections),
                           encoding="utf-8")

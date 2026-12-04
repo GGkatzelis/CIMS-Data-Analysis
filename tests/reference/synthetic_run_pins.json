@@ -2,6 +2,7 @@
  "checks": {
   "At how many of these 13 unit masses is more than 10 % not reproduced?": true,
   "Do listed isotope peaks (1) have the natural ratio to their main peak?": true,
+  "Do peaks whose isotope peak stands free (10) have the isotope signal their formula needs?": false,
   "Do strong, separate peaks have the width the fit assumed?": null,
   "Do strong, separate peaks sit at the mass of their formula?": null,
   "Do the calibration ions lie on the fitted mass axis?": true,
@@ -554,7 +555,7 @@
   },
   "check_passed": {
    "shape": [
-    13
+    14
    ],
    "values": [
     1.0,
@@ -569,6 +570,7 @@
     1.0,
     1.0,
     1.0,
+    0.0,
     1.0
    ]
   },
@@ -1082,6 +1084,94 @@
     0.0002642130465554733
    ]
   },
+  "peak_isotope_ratio": {
+   "shape": [
+    15
+   ],
+   "values": [
+    null,
+    9.547239759774648e-05,
+    0.00012602439259899907,
+    null,
+    0.00010295992069304927,
+    2.4017540872486864e-05,
+    4.90996486350731e-05,
+    0.07630090624622264,
+    null,
+    -0.015007887655714633,
+    -0.10429774306817456,
+    null,
+    -5.018255185146314e-06,
+    -3.378915521462522e-06,
+    null
+   ]
+  },
+  "peak_isotope_ratio_expected": {
+   "shape": [
+    15
+   ],
+   "values": [
+    null,
+    0.00403422365406511,
+    0.011771720074665351,
+    null,
+    0.022587448367397584,
+    0.03363320311317192,
+    0.06569946234204074,
+    0.07674521708781509,
+    null,
+    0.07712614273714295,
+    0.08802099828663153,
+    null,
+    0.1101125077781802,
+    0.0653544226624776,
+    null
+   ]
+  },
+  "peak_isotope_ratio_uncertainty": {
+   "shape": [
+    15
+   ],
+   "values": [
+    null,
+    0.0001006506701996649,
+    0.0003379597359032858,
+    null,
+    0.0005902213491442513,
+    0.00035928715660251656,
+    0.0013046148513829552,
+    0.0007012660401408701,
+    null,
+    0.0016703883934053821,
+    0.003861660214138356,
+    null,
+    0.0009745549857693177,
+    0.00040929185608022385,
+    null
+   ]
+  },
+  "peak_isotope_step": {
+   "shape": [
+    15
+   ],
+   "values": [
+    0.0,
+    1.0,
+    1.0,
+    0.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    0.0,
+    1.0,
+    1.0,
+    0.0,
+    1.0,
+    1.0,
+    0.0
+   ]
+  },
   "peak_mass": {
    "shape": [
     15
@@ -1146,6 +1236,28 @@
     1.0,
     0.0,
     0.0
+   ]
+  },
+  "peak_position_uncertainty": {
+   "shape": [
+    15
+   ],
+   "values": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    1.5749099917377405,
+    null,
+    null
    ]
   },
   "peak_resolution_assumed": {
@@ -1735,6 +1847,7 @@
    "for information",
    "0.8 to 1.3",
    "all",
+   "none below by more than 5 % or 3 uncertainties",
    "for information"
   ],
   "check_question": [
@@ -1750,6 +1863,7 @@
    "How much does the baseline change during the file (5th to 95th percentile)?",
    "Is the scatter of the time series what counting predicts (peaks above 1 cps, 14)?",
    "Do listed isotope peaks (1) have the natural ratio to their main peak?",
+   "Do peaks whose isotope peak stands free (10) have the isotope signal their formula needs?",
    "Is the file like the files measured before it on this instrument?"
   ],
   "check_result": [
@@ -1765,6 +1879,7 @@
    "median 18 % of its level",
    "median scatter / uncertainty = 0.83",
    "1 do",
+   "1 have the ratio of their formula; 9 too little: NO+ (-98 %), Methanol_33 (-99 %), Acetaldehyde_45 (-100 %), Acetone_59 (-100 %), Benzene_79 (-100 %) and 4 more",
    "0 earlier files: too few to say (needs 5)"
   ],
   "check_step": [
@@ -1779,6 +1894,7 @@
    "Baseline",
    "Baseline",
    "Uncertainty",
+   "Isotopes",
    "Isotopes",
    "History"
   ],
@@ -1798,6 +1914,40 @@
    "C10H17+",
    "C6H4Cl3+",
    "C6H4Cl2[37Cl]+"
+  ],
+  "peak_identity": [
+   "",
+   "isotope ratio (+1) 0.01 +- 0.01 % is less than that of NO+ (0.40 %)",
+   "isotope ratio (+1) 0.01 +- 0.03 % is less than that of CH5O+ (1.18 %)",
+   "",
+   "isotope ratio (+1) 0.01 +- 0.06 % is less than that of C2H5O+ (2.26 %)",
+   "isotope ratio (+1) 0.00 +- 0.04 % is less than that of C3H7O+ (3.36 %)",
+   "isotope ratio (+1) 0.00 +- 0.13 % is less than that of C6H7+ (6.57 %)",
+   "isotope ratio (+1) 7.63 +- 0.07 % fits C7H9+ (7.67 %)",
+   "",
+   "isotope ratio (+1) -1.50 +- 0.17 % is less than that of C7H9O+ (7.71 %)",
+   "isotope ratio (+1) -10.43 +- 0.39 % is less than that of C8H13+ (8.80 %)",
+   "",
+   "position +30 +- 2 ppm does not fit C10H17+. isotope ratio (+1) -0.00 +- 0.10 % is less than that of C10H17+ (11.01 %)",
+   "isotope ratio (+1) -0.00 +- 0.04 % is less than that of C6H4Cl3+ (6.54 %)",
+   ""
+  ],
+  "peak_isotope_note": [
+   "its formula is written with a heavy isotope, or has no isotope peak of 0.1 % or more",
+   "",
+   "",
+   "its formula is written with a heavy isotope, or has no isotope peak of 0.1 % or more",
+   "",
+   "",
+   "",
+   "",
+   "the peak is itself tied to another as its isotope peak",
+   "",
+   "",
+   "its isotope peak is too small to measure",
+   "",
+   "",
+   "its formula is written with a heavy isotope, or has no isotope peak of 0.1 % or more"
   ],
   "peak_name": [
    "H3[18O]+",

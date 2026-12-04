@@ -15,6 +15,7 @@ from fairtof.diagnostics import peak_checks, unexplained_signal
 from fairtof.evaluation import delivery_status, evaluate
 from fairtof.export import write_evaluation, write_peak_checks, write_result, write_unexplained
 from fairtof.fit import fit_file
+from fairtof.identity import identify, isotope_check
 from fairtof.history import compare, history_path, read_history, summary, update_history
 from fairtof.io import TofDaqFile
 from fairtof.library import read_library
@@ -118,9 +119,10 @@ def process_file(raw_path, config, output_directory=None, report=None):
             if len(shape_masses) == 0:
                 raise ValueError("none of the peak-shape ions is present, strong and of normal width in this file")
         calibration_masses = masses if selection is None else masses[selection.used]
+        satellites = peak_list.isotope_peaks(config.isotope_threshold, tied=tied)
         fit = fit_file(
             raw, peak_list.masses, calibration_masses, shape_masses=shape_masses,
-            isotope_peaks=peak_list.isotope_peaks(config.isotope_threshold, tied=tied), tied=tied,
+            isotope_peaks=satellites, tied=tied,
             block=config.block, model=config.calibration_model, search_ppm=config.search_ppm,
             half_window=config.half_window, reject_ppm=reject_ppm)
         review = config.review_limits
@@ -138,12 +140,16 @@ def process_file(raw_path, config, output_directory=None, report=None):
         if library is not None:  # what else each peak could be: library ions within one peak width without a peak of their own
             resolution = fit.peak_shape.model.resolution
             alternatives = [library.alternatives(mass, mass / float(resolution(mass)), peak_list.masses) for mass in peak_list.masses]
+        # Which ion each peak is, as far as the file can say: measured position and isotope ratio against each candidate.
+        identities = identify(fit, peak_list, evaluation, alternatives, satellites, review["identity_sigmas"],
+                              review["isotope_significance"], config.checks["isotope_ratio"], review["wing_fraction"], config.blanked)
+        evaluation.checks.append(isotope_check(identities, config.checks["isotope_ratio"]))
         if config.history:  # compare with the files measured before on this instrument, then add this one
             numbers, start = summary(fit, evaluation, calibration_ions), str(fit.time[0])[:19]
             record = history_path(target.parent, config.instrument)
             evaluation.checks.extend(compare(numbers, start, read_history(record), Path(raw_path).name, config.changed))
         write_result(target, raw, fit, peak_list, config, checks, calibration_ions, selection, names, evaluation, unexplained,
-                     alternatives)
+                     alternatives, identities)
         if config.history:
             update_history(record, Path(raw_path).name, start, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                            f"fairtof {fairtof.__version__}", numbers)
@@ -152,7 +158,7 @@ def process_file(raw_path, config, output_directory=None, report=None):
         if config.review:
             n_unexplained = len(unexplained)
             review_files = (write_unexplained(f"{stem}.unexplained.csv", unexplained),
-                            write_peak_checks(f"{stem}.peak_checks.csv", checks, alternatives),
+                            write_peak_checks(f"{stem}.peak_checks.csv", checks, alternatives, identities),
                             write_evaluation(f"{stem}.evaluation.csv", evaluation))
         if config.report if report is None else report:
             from fairtof.report import write_report  # needs matplotlib, which is optional

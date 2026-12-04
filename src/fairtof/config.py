@@ -41,6 +41,8 @@ LIMIT_SETTINGS = {
         "max_inflation": (2.0, "a peak is 'not separable' if neighbours enlarge its uncertainty by more than this factor"),
         "follow_correlation": (0.9, "a peak 'follows' a stronger neighbour if their time series correlate above this"),
         "follow_distance": (1.5, "... and the two are closer than this many peak widths"),
+        "identity_sigmas": (3.0, "an ion is ruled out as the main ion of a peak if measured position or isotope ratio is this many uncertainties off"),
+        "isotope_significance": (5.0, "the isotope ratio of a peak is measured if its isotope peak is expected at this many times its uncertainty"),
     },
     "extend": {
         "min_gain": (0.01, "a proposed peak is kept only if the share of its unit mass not reproduced falls by this (0.01: 1 %)"),

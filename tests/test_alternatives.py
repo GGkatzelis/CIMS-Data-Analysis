@@ -1,4 +1,5 @@
 """What else a peak could be, and who answers for the data: both are written into every result file."""
+import csv
 import shutil
 
 import numpy as np
@@ -55,9 +56,10 @@ def test_the_result_names_for_each_peak_what_else_it_could_be(with_library, resu
     told = dict(result.describe("Cresol_109"))["Which ion"]
     assert told.startswith("C7H9O+ or C6H5O2+: the ion library knows these within one peak width")
     assert dict(result.describe("C8H13_109"))["Which ion"] == "the only ion of the library within one peak width"
-    rows = (done.review_files[1]).read_text(encoding="utf-8").splitlines()
-    assert rows[0].endswith(",remarks,library_ions_within_one_peak_width")
-    assert next(row for row in rows if row.startswith("Cresol_109,")).split(",")[-1].startswith("C6H5O2+ (-")
+    with open(done.review_files[1], newline="", encoding="utf-8") as stream:
+        rows = {row["name"]: row for row in csv.DictReader(stream)}
+    assert rows["Cresol_109"]["library_ions_within_one_peak_width"].startswith("C6H5O2+ (-")
+    assert rows["C8H13_109"]["library_ions_within_one_peak_width"] == ""
     plain = Result.open(result_file)                                     # without a library nothing is claimed
     assert not plain.library_used and "Which ion" not in dict(plain.describe("Cresol_109")) and set(plain.alternatives) == {""}
     assert plain.group("Cresol_109") == "C7H9O+"

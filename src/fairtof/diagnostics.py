@@ -48,6 +48,41 @@ class Unexplained:
     known: int = 0
 
 
+class LeftOver:
+    """The signal a fit left over in the file average, measured at any m/z with a peak of the local shape and width."""
+
+    def __init__(self, fit):
+        self.fit = fit
+        self.residual = fit.mean_spectrum - fit.mean_baseline - fit.mean_model
+        self.variance = np.clip(fit.mean_model + fit.mean_baseline, 0.0, None) * fit.units_per_ion / len(fit.time)
+        self.fitted = np.concatenate(([0.0], np.cumsum(fit.mean_model)))
+
+    def at(self, mass):
+        """Size of a peak at ``mass`` in the residual: (mass, area, sigma, fitted signal nearby, width, own sigma) or None.
+
+        ``area`` may be negative (the fit put more there than the data hold). ``sigma``
+        is the scatter if nothing were there, ``own sigma`` the uncertainty of the area
+        itself. None if the place lies outside the recorded range.
+        """
+        fit, residual, variance = self.fit, self.residual, self.variance
+        model_shape, cal, n_bins = fit.peak_shape.model, fit.calibration, len(residual)
+        width = mass / float(model_shape.resolution(mass))
+        position = float(cal.bin(mass))
+        fwhm = float(cal.bin(mass + width / 2.0) - cal.bin(mass - width / 2.0))
+        first, last = int(position - 3.0 * fwhm), int(position + 3.0 * fwhm) + 2
+        if first < 0 or last > n_bins:
+            return None
+        shape = model_shape.shape(round(mass))  # the shape changes slowly with mass
+        unit = shape((np.arange(first, last) - position) / fwhm) / (fwhm * shape.area_per_height)
+        norm = unit @ unit
+        area = (residual[first:last] @ unit) / norm
+        sigma = np.sqrt(variance[first:last] @ unit**2) / norm
+        a, b = max(int(position - 1.5 * fwhm), 0), min(int(position + 1.5 * fwhm) + 1, n_bins)
+        # the uncertainty of the leftover itself: its own ions count too (sigma is the scatter if nothing were there)
+        own = np.sqrt((variance[first:last] + max(area, 0.0) * unit * fit.units_per_ion / len(fit.time)) @ unit**2) / norm
+        return mass, area, sigma, self.fitted[b] - self.fitted[a], width, own
+
+
 def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0.1, min_cps=0.0,
                        tolerance_fwhm=0.2, max_formulas=3, extra_elements=None, blanked=(), min_wing_fraction=3e-4,
                        library=None, ranges=None):
@@ -79,27 +114,7 @@ def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0
     """
     model_shape, cal = fit.peak_shape.model, fit.calibration
     n_bins = len(fit.mean_spectrum)
-    residual = fit.mean_spectrum - fit.mean_baseline - fit.mean_model
-    variance = np.clip(fit.mean_model + fit.mean_baseline, 0.0, None) * fit.units_per_ion / len(fit.time)
-    fitted = np.concatenate(([0.0], np.cumsum(fit.mean_model)))
-
-    def probe(mass):
-        """Size of a peak at ``mass`` in the residual: (mass, area, sigma, fitted signal nearby, width, own sigma) or None."""
-        width = mass / float(model_shape.resolution(mass))
-        position = float(cal.bin(mass))
-        fwhm = float(cal.bin(mass + width / 2.0) - cal.bin(mass - width / 2.0))
-        first, last = int(position - 3.0 * fwhm), int(position + 3.0 * fwhm) + 2
-        if first < 0 or last > n_bins:
-            return None
-        shape = model_shape.shape(round(mass))  # the shape changes slowly with mass
-        unit = shape((np.arange(first, last) - position) / fwhm) / (fwhm * shape.area_per_height)
-        norm = unit @ unit
-        area = (residual[first:last] @ unit) / norm
-        sigma = np.sqrt(variance[first:last] @ unit**2) / norm
-        a, b = max(int(position - 1.5 * fwhm), 0), min(int(position + 1.5 * fwhm) + 1, n_bins)
-        # the uncertainty of the leftover itself: its own ions count too (sigma is the scatter if nothing were there)
-        own = np.sqrt((variance[first:last] + max(area, 0.0) * unit * fit.units_per_ion / len(fit.time)) @ unit**2) / norm
-        return mass, area, sigma, fitted[b] - fitted[a], width, own
+    probe = LeftOver(fit).at
 
     # Walk along the mass axis in steps of a quarter peak width.
     low_mass = max(float(cal.mass(1.0)) if np.isfinite(cal.mass(1.0)) else 1.0, 10.0)

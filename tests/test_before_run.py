@@ -149,7 +149,7 @@ def test_the_window_shows_every_limit_with_value_first_choice_and_meaning(window
                                      LIMIT_SETTINGS["review"]["wing_fraction"][1]]
     assert rows["max_rounds"][2:4] == ["4", "4"] and rows["calibration_ppm"][0].startswith("[checks]")
     assert window.values() == window.config.limit_values and window.changed() == []
-    assert "0 of 23 limits differ from the first choice" in window.state.text() and "not saved" not in window.state.text()
+    assert f"0 of {N_LIMITS} limits differ from the first choice" in window.state.text() and "not saved" not in window.state.text()
     assert "test instrument" in window.summary.text() and "table.csv: " in window.summary.text()
     assert "[calibration]" in window.text.toPlainText()                # the whole settings file can be read
     assert window.run.isEnabled() and window.save.isEnabled() and not window.view.isEnabled()
@@ -161,7 +161,7 @@ def test_a_changed_limit_is_marked_counted_and_can_be_taken_back(window):
     cell(window, "calibration_ppm").setText("7,5")                     # a decimal comma is read as well
     assert window.changed() == [("checks", "calibration_ppm", 10.0, 7.5)]
     assert cell(window, "calibration_ppm").font().bold() and not cell(window, "mass_error_ppm").font().bold()
-    assert "1 of 23 limits differ" in window.state.text() and "1 changed here and not saved yet" in window.state.text()
+    assert f"1 of {N_LIMITS} limits differ" in window.state.text() and "1 changed here and not saved yet" in window.state.text()
     window.undo.click()
     assert window.changed() == [] and cell(window, "calibration_ppm").text() == "10"
 
@@ -195,7 +195,7 @@ def test_saving_writes_every_limit_and_loads_the_new_file(window, run_folder):
     data = tomllib.loads(saved.text)
     assert {s: set(data[s]) for s in LIMIT_SETTINGS} == {s: set(k) for s, k in LIMIT_SETTINGS.items()}  # all are named now
     assert window.config.path == folder / "agreed.toml" and window.changed() == []
-    assert window.settings_path.text() == str(folder / "agreed.toml") and "2 of 23 limits differ" in window.state.text()
+    assert window.settings_path.text() == str(folder / "agreed.toml") and f"2 of {N_LIMITS} limits differ" in window.state.text()
     assert (folder / "settings.toml").read_text(encoding="utf-8") == (run_folder[1].parent / "settings.toml").read_text(encoding="utf-8")
     assert not list(folder.glob("*.check"))
 

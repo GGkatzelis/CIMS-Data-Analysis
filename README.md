@@ -51,6 +51,13 @@ a library names these other ions for each of its peaks. Given several result fil
 peaks proposed from every file are named as stable; if the files share their settings, the stable peaks are written as
 one table and each file is processed with it.
 
+Which of several ions a peak is, the file itself can say in part (`src/fairtof/identity.py`). The centre of a strong peak
+without a close neighbour is known far better than its width, so an ion that lies further from the measured centre than
+three uncertainties is ruled out as the main ion, and the largest share it can still hold is given. The isotope peak one
+or two units above an ion has the ratio its formula fixes; where that place is free of listed peaks the ratio is measured.
+This test is one-sided: more signal than the isotopes explain decides nothing (other ions can lie there), less speaks
+against the formula and is reported as a check. Both outcomes are written for each peak into the result file.
+
 Every result file states in the attribute `delivery` whether a check is outside its limit ("not for delivery: ...").
 Nothing is held back by it. Who answers for the data (section `[metadata]` of the settings: principal investigator,
 contact, institution, station, project, licence of the data) is written into every result file under the attribute
@@ -84,6 +91,7 @@ peaks tied to their main peaks) for every spectrum.
 | `src/fairtof/peaklist.py` | Peak tables, formula masses, isotopes |
 | `src/fairtof/extend.py` | Proposal for a longer peak list: candidates from the table and the ion library, each tried and kept only if the fit is better with it |
 | `src/fairtof/extend_report.py` | Reports of a proposal and of proposals across files (HTML), problems first |
+| `src/fairtof/identity.py` | Which ion a peak is: measured position and isotope ratio against the listed ion and the other library ions at its place |
 | `src/fairtof/library.py` | Library of known ions: the reference in which left-over signal is looked up |
 | `src/fairtof/diagnostics.py` | Review of a fitted file: unexplained signal, doubtful peaks |
 | `src/fairtof/evaluation.py` | Checks of each processing step, computed from the file itself |

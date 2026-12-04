@@ -107,11 +107,16 @@ class Result:
             self.remarks = text("peak_remarks", [""] * n)
             self.alternatives = text("peak_alternatives", [""] * n)  # other library ions the peak could be, as text
             self.library_used = "peak_alternatives" in names
+            self.identity = text("peak_identity", [""] * n)          # outcome of the tests of position and isotope ratio
+            self.isotope_note = text("peak_isotope_note", [""] * n)  # why the isotope ratio was not measured
             fields = {"separation": "peak_separation", "inflation": "peak_uncertainty_inflation",
                       "mass_error": "peak_mass_error", "resolution_measured": "peak_resolution_measured",
                       "resolution_assumed": "peak_resolution_assumed", "share_not_reproduced": "peak_share_not_reproduced",
                       "share_left_over": "peak_share_left_over", "baseline_share": "peak_baseline_share",
-                      "scatter_over_uncertainty": "peak_scatter_over_uncertainty", "position_measured": "peak_position_measured"}
+                      "scatter_over_uncertainty": "peak_scatter_over_uncertainty", "position_measured": "peak_position_measured",
+                      "position_uncertainty": "peak_position_uncertainty", "isotope_ratio": "peak_isotope_ratio",
+                      "isotope_ratio_uncertainty": "peak_isotope_ratio_uncertainty",
+                      "isotope_ratio_expected": "peak_isotope_ratio_expected", "isotope_step": "peak_isotope_step"}
             self.peak = {key: numbers(name) if name in names else np.full(n, np.nan) for key, name in fields.items()}
 
             passed = numbers("check_passed")
@@ -215,6 +220,10 @@ class Result:
         if used:
             lines.append(("As calibration ion", "used" if used[0]["used"] else f"not used: {used[0]['remark']}"))
         lines.append(("Remarks", self.remarks[k] or "none"))
+        if self.identity[k] or self.isotope_note[k]:
+            lines.append(("Tests of which ion it is", self.identity[k] or "position not measured (too weak or a listed peak too close)"))
+            if self.isotope_note[k]:
+                lines.append(("Isotope ratio not measured", self.isotope_note[k]))
         if self.library_used:
             lines.append(("Which ion", f"{self.group(name)}: the ion library knows these within one peak width, and they have "
                           "no peak of their own" if self.alternatives[k] else "the only ion of the library within one peak width"))
