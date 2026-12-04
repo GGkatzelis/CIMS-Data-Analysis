@@ -51,11 +51,10 @@ from fairtof.diagnostics import peak_checks, unexplained_signal
 from fairtof.evaluation import evaluate
 from fairtof.export import suggestion_text
 from fairtof.fit import fit_file
-from fairtof.io import TofDaqFile
 from fairtof.extend_report import write_across_report, write_proposal_report
 from fairtof.library import alternatives_text, read_library
 from fairtof.peaklist import PeakList, ion_mass
-from fairtof.process import load_peak_list, tied_peaks
+from fairtof.process import load_peak_list, open_raw, tied_peaks
 from fairtof.results import Result
 
 PROPOSAL_NAME, LIMITS_NAME = "proposal.csv", "proposal_limits.txt"
@@ -213,7 +212,7 @@ def local_trial(raw_file, trial_settings, base, state, units, library=None):
     part = PeakList(tuple(peak for peak, take in zip(full.peaks, wanted) if take), full.notes, full.unused)
     tied = tied_peaks(config, part)
     review, ranges = config.review_limits, [(unit - 0.3, unit + 0.7) for unit in units]
-    with TofDaqFile(raw_file) as raw:
+    with open_raw(raw_file, config) as raw:
         fit = fit_file(raw, part.masses, base.calibration_ion_masses, isotope_peaks=part.isotope_peaks(config.isotope_threshold, tied=tied),
                        tied=tied, block=config.block, model=config.calibration_model, search_ppm=config.search_ppm,
                        half_window=config.half_window, peak_shape=_Shape(base.shape),

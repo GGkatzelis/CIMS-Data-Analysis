@@ -259,6 +259,44 @@ def _settle(members, judge):
         members = again
 
 
+def coarse_calibration(raw, masses, search_ppm, block=10, n_blocks=12, agree_ppm=50.0):
+    """Find a first mass axis where the recorder's own calibration is too far off.
+
+    ``masses`` are ions that are the strongest peak of their surroundings (reagent
+    ions and their clusters). In the average of ``n_blocks`` blocks spread over the
+    file each is taken to be the highest peak within ``search_ppm`` of where the
+    recorder's calibration puts it. A square-root mass axis is fitted through them;
+    while an ion lies further than ``agree_ppm`` from it, the one furthest off is
+    left out (it was not the highest peak of its surroundings). Returns
+    (Calibration, used, offset_ppm): the axis, which ions it rests on, and how far
+    the recorder's calibration was off at each ion (nan where no peak was found).
+    Raises ValueError if fewer than three ions agree.
+    """
+    masses = np.asarray(masses, dtype=float)
+    recorder = Calibration(*raw.instrument_calibration())
+    starts = np.unique(np.linspace(0, max(raw.n_spectra - block, 0), n_blocks).astype(int))
+    mean = np.mean([raw.spectra(start, min(start + block, raw.n_spectra)).mean(axis=0, dtype=float) for start in starts], axis=0)
+    bins = np.full(len(masses), np.nan)
+    for k, mass in enumerate(masses):
+        low = max(int(recorder.bin(mass * (1.0 - search_ppm * 1e-6))), 0)
+        high = min(int(recorder.bin(mass * (1.0 + search_ppm * 1e-6))) + 1, len(mean))
+        if high - low < 5:
+            continue
+        apex = low + int(np.argmax(mean[low:high]))
+        bins[k] = peak_position(mean, apex, 3.0)[0]
+    offset = (recorder.mass(bins) / masses - 1.0) * 1e6
+    used = np.isfinite(bins)
+    while True:
+        if used.sum() < 3:
+            raise ValueError(f"coarse calibration: only {int(used.sum())} of {len(masses)} ions agree on one mass axis within "
+                             f"{agree_ppm:g} ppm; name more ions that are the strongest peak of their surroundings")
+        axis = fit_calibration(bins[used], masses[used], "sqrt")
+        off = np.abs(residuals_ppm(axis, bins[used], masses[used]))
+        if off.max() <= agree_ppm:
+            return axis, used, offset
+        used[np.flatnonzero(used)[int(np.argmax(off))]] = False
+
+
 def select_calibrants(raw, masses, block=10, model="power", search_ppm=300.0, n_blocks=12, min_found=0.9,
                       min_ions=5000.0, width_range=(0.85, 1.2), max_offset_ppm=5.0, max_scatter_ppm=5.0):
     """Test candidate calibration ions on a raw file and say which qualify.

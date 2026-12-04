@@ -67,6 +67,11 @@ min_ions = 5000               # ions per block a calibration ion must have
 max_offset_ppm = 5            # how far a calibration ion may lie from the mass axis of the others
 model = "power"               # bin = p1 * (m/z)^p3 + p2; "sqrt" fixes p3 at 0.5
 search_ppm = 300              # how far the recorder's own calibration may be off
+# If the recorder's calibration is further off than a few peak widths (seen at 200 to 1300 ppm on an
+# instrument of resolution 9000), give here how far. The ions named above are then first looked for as
+# the highest peak within this range, and a rough mass axis through those that agree replaces the
+# recorder's calibration. Name ions that dominate their surroundings: reagent ions and their clusters.
+# coarse_search_ppm = 1500
 block = 10                    # spectra averaged for calibration and baseline
 
 [peak_shape]

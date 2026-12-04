@@ -20,7 +20,7 @@ from fairtof.identity import identify, isotope_check
 from fairtof.history import compare, history_path, log_run, read_history, summary, update_history
 from fairtof.io import TofDaqFile
 from fairtof.library import read_library
-from fairtof.masscal import select_calibrants
+from fairtof.masscal import coarse_calibration, select_calibrants
 from fairtof.peaklist import PeakList, ion_mass, read_peak_table
 
 
@@ -61,6 +61,20 @@ def tied_peaks(config, peak_list):
     if not config.tie_listed_isotopes:
         return None
     return peak_list.tied_isotopes([ion_mass(ion) for ion in config.extra_ions + config.calibration_ions])
+
+
+def open_raw(raw_path, config):
+    """Open a raw file. With ``coarse_search_ppm`` in the settings, the calibration ions named there
+    give the first mass axis in place of the recorder's own calibration (`masscal.coarse_calibration`)."""
+    raw = TofDaqFile(raw_path)
+    if config.coarse_search_ppm > 0:
+        try:
+            axis, _, _ = coarse_calibration(raw, [ion_mass(ion) for ion in config.calibration_ions], config.coarse_search_ppm, config.block)
+        except Exception:
+            raw.close()
+            raise
+        raw.first_guess = (axis.p1, axis.p2)
+    return raw
 
 
 def calibration_candidates(config, peak_list, tied=None):
@@ -105,7 +119,7 @@ def process_file(raw_path, config, output_directory=None, report=None):
     names, masses = [peak_list.names[k] for k in candidates], peak_list.masses[candidates]
     listed = len(config.calibration_ions)  # the first candidates are those named in the settings
     shape_masses = np.array([ion_mass(ion) for ion in config.shape_ions])
-    with TofDaqFile(raw_path) as raw:
+    with open_raw(raw_path, config) as raw:
         calibration_ions, selection, reject_ppm = tuple(names), None, None
         if config.select_calibrants:
             selection = select_calibrants(raw, masses, config.block, config.calibration_model, config.search_ppm,

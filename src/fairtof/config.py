@@ -67,7 +67,7 @@ _ALLOWED = {
     "metadata": set(METADATA_SETTINGS),
     "instrument": {"name", "reagent_ion", "blanked", "changed", "source_ions"},
     "peak_table": {"path", "mode", "extra_ions", "suggest_elements", "library"},
-    "calibration": {"ions", "model", "search_ppm", "block", "select", "min_ions", "max_offset_ppm", "use_peak_list"},
+    "calibration": {"ions", "model", "search_ppm", "coarse_search_ppm", "block", "select", "min_ions", "max_offset_ppm", "use_peak_list"},
     "peak_shape": {"ions"},
     "fit": {"half_window", "isotope_threshold", "tie_listed_isotopes"},
     "output": {"directory", "review", "report", "history"},
@@ -89,6 +89,7 @@ class Config:
     calibration_ions: tuple
     calibration_model: str
     search_ppm: float
+    coarse_search_ppm: float
     block: int
     select_calibrants: bool
     use_peak_list: bool
@@ -321,7 +322,8 @@ def load_config(path):
         peak_table=table, peak_table_mode=int(get("peak_table", "mode", 1)),
         extra_ions=ions("peak_table", "extra_ions", default=[]),
         calibration_ions=calibration_ions, calibration_model=model,
-        search_ppm=float(get("calibration", "search_ppm", 300.0)), block=block, shape_ions=shape_ions,
+        search_ppm=float(get("calibration", "search_ppm", 300.0)),
+        coarse_search_ppm=float(get("calibration", "coarse_search_ppm", 0.0)), block=block, shape_ions=shape_ions,
         select_calibrants=select, use_peak_list=use_peak_list, min_ions=float(get("calibration", "min_ions", 5000.0)),
         max_offset_ppm=float(get("calibration", "max_offset_ppm", 5.0)),
         shape_ions_given="ions" in data.get("peak_shape", {}),

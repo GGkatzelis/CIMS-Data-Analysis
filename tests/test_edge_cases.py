@@ -12,7 +12,7 @@ import pytest
 from fairtof.baseline import measure_baseline
 from fairtof.config import load_config
 from fairtof.io import TofDaqFile
-from fairtof.masscal import (Calibration, _robust_calibration, calibrate_file, calibrate_spectrum, fit_calibration,
+from fairtof.masscal import (Calibration, coarse_calibration, _robust_calibration, calibrate_file, calibrate_spectrum, fit_calibration,
                              leave_one_out_ppm, peak_position, select_calibrants)
 from fairtof.peaklist import ion_mass
 from fairtof.process import calibration_candidates, load_peak_list, process_file, tied_peaks
@@ -356,3 +356,56 @@ def test_flank_of_a_neighbouring_peak_is_not_a_peak():
     assert abs(position - 500.0) < 0.05
     assert np.isnan(peak_position(spectrum, 470.0, 20.0)[0])  # only the flank lies within 450..490
     assert np.isnan(peak_position(spectrum, 530.0, 20.0)[0])
+
+
+# ── A first mass axis where the recorder's calibration is far off ──────────────
+
+
+class OffRaw(Raw):
+    """The recorder's calibration is wrong by several hundred ppm."""
+
+    def instrument_calibration(self):
+        return CAL.p1 * 1.0003, CAL.p2 + 6.0
+
+
+def test_coarse_calibration_finds_the_mass_axis_and_leaves_out_an_ion_that_is_not_the_highest_peak():
+    # Found on real data (resolution 9000, recorder's calibration 200 to 1300 ppm off): the usual search
+    # range of 300 ppm then holds other peaks. 59.0491 is weak here and has a strong neighbour 800 ppm away.
+    peaks = [(m, 2e4) for m in GOOD if m != 59.049141] + [(59.049141, 200.0), (59.049141 * (1 + 800e-6), 5e4)]
+    raw = OffRaw(peaks)
+    recorder = Calibration(*raw.instrument_calibration())
+    assert max(abs(recorder.mass(CAL.bin(m)) / m - 1) * 1e6 for m in GOOD) > 300   # further off than the usual search
+    axis, used, offset = coarse_calibration(raw, GOOD, 2000.0, n_blocks=3)
+    assert used.tolist() == [True, True, False, True, True, True]
+    assert max(abs(axis.mass(CAL.bin(m)) / m - 1) * 1e6 for m in GOOD) < 20        # a rough axis: near enough for the search
+    assert offset[0] == pytest.approx((recorder.mass(CAL.bin(GOOD[0])) / GOOD[0] - 1) * 1e6, abs=5)
+    with pytest.raises(ValueError, match="calibration ions are present"):
+        select_calibrants(raw, GOOD, model="sqrt", n_blocks=3)                     # without it the file fails
+
+
+def test_coarse_calibration_needs_three_ions_that_agree():
+    peaks = [(21.022086 * (1 + 600e-6), 2e4), (59.049141, 2e4), (93.069877 * (1 - 600e-6), 2e4)]
+    with pytest.raises(ValueError, match="coarse calibration: only 2 of 3"):
+        coarse_calibration(Raw(peaks), [21.022086, 59.049141, 93.069877], 2000.0, n_blocks=3)
+    with pytest.raises(ValueError, match="coarse calibration: only 0 of 2"):
+        coarse_calibration(Raw([(59.049141, 2e4)]), [300.0, 400.0], 2000.0, n_blocks=3)    # beyond the recorded range
+
+
+def test_settings_coarse_search_gives_the_reader_its_first_mass_axis(folder):
+    from fairtof.process import open_raw
+    ions = 'ions = ["H3[18O]+", "C3H7O+", "C7H9+", "C6H4Cl3+"]\n'
+    plain = load_config(settings(folder, BASE + ions, "plain.toml"))
+    assert plain.coarse_search_ppm == 0.0
+    with open_raw(folder / "strong.h5", plain) as raw:
+        recorder = raw.instrument_calibration()                        # nothing asked for: the recorder's own
+    coarse = load_config(settings(folder, BASE + ions + "coarse_search_ppm = 1500\n", "coarse.toml"))
+    with open_raw(folder / "strong.h5", coarse) as raw:
+        p1, p2 = raw.instrument_calibration()
+        assert (p1, p2) == raw.first_guess and (p1, p2) != recorder
+        masses = np.array([ion_mass(ion) for ion in STRONG])
+        assert np.max(np.abs((Calibration(p1, p2).bin(masses) - Calibration(*recorder).bin(masses)))) < 1.0   # the same axis, found anew
+    done = process_file(folder / "strong.h5", coarse, folder / "coarse")
+    assert done.n_calibration_ions >= 4
+    absent = load_config(settings(folder, BASE + 'ions = ["C10H17+", "C9H13O+", "C8H11O2+"]\ncoarse_search_ppm = 1500\n', "absent.toml"))
+    with pytest.raises(ValueError, match="coarse calibration"):
+        open_raw(folder / "strong.h5", absent)

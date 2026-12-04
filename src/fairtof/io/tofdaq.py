@@ -72,7 +72,12 @@ class TofDaqFile:
         self._h5.close()
 
     def instrument_calibration(self):
-        """Return (p1, p2) of the recorder's own calibration, bin = p1 * sqrt(m/z) + p2."""
+        """Return (p1, p2) of the recorder's own calibration, bin = p1 * sqrt(m/z) + p2.
+
+        If ``first_guess`` was set (see `masscal.coarse_calibration`), that is returned instead.
+        """
+        if getattr(self, "first_guess", None) is not None:
+            return self.first_guess
         full = self._h5["FullSpectra"].attrs
         mode = int(_scalar(full, "MassCalibMode")) if "MassCalibMode" in full else 0
         if mode != 0:
