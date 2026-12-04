@@ -20,7 +20,9 @@ import netCDF4
 import numpy as np
 
 import fairtof
+from fairtof.config import METADATA_SETTINGS
 from fairtof.evaluation import delivery_status
+from fairtof.library import alternatives_text
 
 
 def file_sha256(path):
@@ -51,8 +53,11 @@ def _safe_name(name, taken):
 
 
 def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ions=None, selection=None, candidates=None,
-                 evaluation=None, unexplained=None):
+                 evaluation=None, unexplained=None, alternatives=None):
     """Write the NetCDF result file for one raw file and return its path.
+
+    ``alternatives`` are, for each peak, the other ions of the ion library that it
+    could be as well (`library.Library.alternatives`), if a library was looked up.
 
     ``raw`` is the open raw file, ``fit`` the result of `fit.fit_file`, ``peak_list``
     the fitted `peaklist.PeakList`, ``config`` the `config.Config` of the run and
@@ -72,7 +77,13 @@ def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ion
     blocks = np.arange(0, len(fit.time), config.block)
     with netCDF4.Dataset(path, "w", format="NETCDF4") as data:
         data.title = "Counts per second per ion from time-of-flight mass spectra"
-        data.Conventions = "CF-1.8"
+        data.Conventions = "CF-1.8, ACDD-1.3"
+        data.software_license = "GPL-3.0-or-later"
+        for key, (attribute, _) in METADATA_SETTINGS.items():  # who answers for the data, as far as the settings say
+            if key in config.metadata:
+                data.setncattr(attribute, config.metadata[key])
+        if len(fit.time):
+            data.time_coverage_start, data.time_coverage_end = (str(fit.time[k])[:19] + "Z" for k in (0, -1))
         data.processing_level = "counts per second; not normalised to reagent ions, no background subtracted"
         data.software = f"fairtof {fairtof.__version__}"
         data.created = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -123,6 +134,10 @@ def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ion
                  "factor by which neighbouring peaks enlarge the uncertainty")
         _text_variable(data, "peak_tied_to", "peak", [peak_list.names[k] if k >= 0 else "" for k in fit.tied_to],
                        "main peak this isotope peak is tied to at the natural isotope ratio; empty if fitted freely")
+        if alternatives is not None:
+            _text_variable(data, "peak_alternatives", "peak", [alternatives_text(found) for found in alternatives],
+                           "other ions of the ion library within one peak width that have no peak of their own: at this "
+                           "resolution the peak holds their signal too; empty if there is none")
         if checks is not None:
             _text_variable(data, "peak_remarks", "peak", ["; ".join(c.remarks) for c in checks],
                            "doubts about the peak from the review of this file; empty if none")
@@ -255,16 +270,17 @@ def write_unexplained(path, report):
     return Path(path)
 
 
-def write_peak_checks(path, checks):
-    """Write the list from `diagnostics.peak_checks` as a CSV file."""
+def write_peak_checks(path, checks, alternatives=None):
+    """Write the list from `diagnostics.peak_checks` as a CSV file; ``alternatives`` as for `write_result`."""
     with open(path, "w", newline="", encoding="utf-8") as stream:
         out = csv.writer(stream)
         out.writerow(["name", "mass", "mean_cps", "mean_cps_uncertainty", "separation_fwhm", "uncertainty_inflation",
-                      "nearest_fitted_peak", "correlation_with_it", "remarks"])
-        for c in checks:
+                      "nearest_fitted_peak", "correlation_with_it", "remarks"]
+                     + (["library_ions_within_one_peak_width"] if alternatives is not None else []))
+        for k, c in enumerate(checks):
             out.writerow([c.name, f"{c.mass:.5f}", f"{c.mean_cps:.4g}", f"{c.mean_sigma:.2g}", f"{c.separation:.2f}",
                           f"{c.inflation:.2f}", c.neighbour, "" if np.isnan(c.correlation) else f"{c.correlation:.2f}",
-                          "; ".join(c.remarks)])
+                          "; ".join(c.remarks)] + ([alternatives_text(alternatives[k])] if alternatives is not None else []))
     return Path(path)
 
 

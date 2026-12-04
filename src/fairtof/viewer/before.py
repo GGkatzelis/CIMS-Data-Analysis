@@ -160,6 +160,8 @@ class BeforeRun(QWidget):
         self.text.setPlainText(config.text)
         parts = [f"Instrument: {config.instrument or 'not named'}; reagent ion: {config.reagent_ion or 'not named'}.",
                  f"Peak table {config.peak_table.name}: {len(peaks)} peaks are fitted, {len(peaks.unused)} rows are switched off."]
+        who = config.metadata.get("pi") or config.metadata.get("contact")
+        parts.append(f"Contact: {who}." if who else "No contact person is named (settings: [metadata] pi, contact).")
         if peaks.notes:
             parts.append(f"{len(peaks.notes)} notes on the table (see 'fairtof peaks').")
         if config.library:

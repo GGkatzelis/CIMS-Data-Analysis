@@ -320,6 +320,8 @@ class Viewer(QMainWindow):
             f"reagent ion {a.get('reagent_ion', '') or '?'}<br>{len(result.time)} spectra, {span}; {len(result.names)} peaks; "
             f"settings {a.get('settings_file', '?')}, peak table {a.get('peak_table', '?')}<br>"
             f"processed {a.get('created', '?')} with {a.get('software', '?')}; {a.get('processing_level', '')}"
+            + (f"<br>contact: {', '.join(str(a[key]) for key in ('creator_name', 'creator_email', 'institution') if a.get(key))}"
+               if a.get("creator_name") or a.get("creator_email") else "")
             + (f"<br><b>{a['delivery']}</b>" if a.get("delivery") else ""))
         self._fill_checks()
         self._fill_candidates()

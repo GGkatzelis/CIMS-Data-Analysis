@@ -53,6 +53,23 @@ class Library:
                  for k in range(first, last) if abs(self.masses[k] - mass) <= tolerance]
         return sorted(found, key=lambda item: abs(item[2]))
 
+    def alternatives(self, mass, width, fitted=()):
+        """Return the ions within ``width`` of ``mass`` that are not fitted, as ((formula, deviation in ppm), ...), closest first.
+
+        ``fitted`` are the m/z of the fitted peaks, the peak at ``mass`` among them. An
+        ion of the library at one of them (within 1 ppm) has a peak of its own and is
+        not named. What is named cannot be told from the peak at this resolution: the
+        signal of the peak is that of all of them together.
+        """
+        fitted = np.asarray(list(fitted) + [mass], dtype=float)
+        return tuple((formula, ppm) for formula, ion, ppm in self.near(mass, width)
+                     if np.min(np.abs(fitted / ion - 1.0)) > 1e-6)
+
+
+def alternatives_text(found):
+    """Write what `Library.alternatives` returns as text: "C6H6N+ (-137 ppm), C3H10NO2+ (+93 ppm)"."""
+    return ", ".join(f"{formula} ({ppm:+.0f} ppm)" for formula, ppm in found)
+
 
 def _tofware_rows(path, rows, max_ppm):
     """Yield (formula, mass) or a note (text) for each row of a Tofware peak list."""

@@ -79,12 +79,27 @@ def _run(arguments):
 
 
 def _extend(arguments):
-    from fairtof.extend import PROPOSAL_NAME, propose
+    from fairtof.extend import ACROSS_NAME, ACROSS_REPORT_NAME, PROPOSAL_NAME, REPORT_NAME, propose, propose_across
     from fairtof.trial import _not_reproduced
 
-    if not Path(arguments.result).is_file():
-        raise ValueError(f"no such result file: {arguments.result}")
-    done = propose(arguments.result, arguments.output, None, arguments.settings, arguments.raw, whole_file=arguments.whole_file)
+    for path in arguments.result:
+        if not Path(path).is_file():
+            raise ValueError(f"no such result file: {path}")
+    if len(arguments.result) > 1:
+        if arguments.settings or arguments.raw:
+            raise ValueError("--settings and --raw can be given for one result file only")
+        found = propose_across(arguments.result, arguments.output, whole_file=arguments.whole_file)
+        for before, after in found.results:
+            print(f"{before.path.name} with the stable peaks: peaks {len(before.names)} -> {len(after.names)}; unexplained signal "
+                  f"{sum(u['cps'] for u in before.unexplained):.0f} -> {sum(u['cps'] for u in after.unexplained):.0f} cps; "
+                  f"not reproduced {_not_reproduced(before) * 100:.2f} -> {_not_reproduced(after) * 100:.2f} %")
+        if found.note:
+            print(found.note)
+        print(f"every peak with the files it is proposed from: {found.folder / ACROSS_NAME}")
+        print(f"report, problems first: {found.folder / ACROSS_REPORT_NAME}")
+        print("The peak tables themselves are unchanged.")
+        return 0
+    done = propose(arguments.result[0], arguments.output, None, arguments.settings, arguments.raw, whole_file=arguments.whole_file)
     limits = done.limits
     print(f"limits (settings, section [extend]): min_gain {limits.min_gain:g}, wing_ratio {limits.wing_ratio:g}, "
           f"wing_reach {limits.wing_reach:g}, max_rounds {limits.max_rounds}")
@@ -101,6 +116,7 @@ def _extend(arguments):
         print(f"proposed table: {done.table}")
         print(f"file processed with it: {done.result}")
     print(f"every candidate with its verdict: {done.folder / PROPOSAL_NAME}")
+    print(f"report, problems first: {done.folder / REPORT_NAME}")
     print("The peak table itself is unchanged.")
     return 0
 
@@ -136,7 +152,8 @@ def main(argv=None):
     extend = commands.add_parser("extend", help="propose more peaks for the peak list from the signal a processed file left "
                                                   "unexplained; the peak table itself is not changed. The limits that decide "
                                                   "are in the section [extend] of the settings file")
-    extend.add_argument("result", help="result file (.fairtof.nc) of the processed file")
+    extend.add_argument("result", nargs="+", help="result file (.fairtof.nc) of the processed file; with several, a proposal is made "
+                                                  "from each and the peaks proposed from every file are named as stable")
     extend.add_argument("-o", "--output", help="folder for the proposal (default: a new folder next to the result)")
     extend.add_argument("--whole-file", action="store_true", help="process the whole file in every trial and not only the unit "
                                                                    "masses concerned: several times slower")

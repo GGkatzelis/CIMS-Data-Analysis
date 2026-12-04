@@ -52,12 +52,14 @@ from fairtof.evaluation import evaluate
 from fairtof.export import suggestion_text
 from fairtof.fit import fit_file
 from fairtof.io import TofDaqFile
-from fairtof.library import read_library
+from fairtof.extend_report import write_across_report, write_proposal_report
+from fairtof.library import alternatives_text, read_library
 from fairtof.peaklist import PeakList, ion_mass
 from fairtof.process import load_peak_list, tied_peaks
 from fairtof.results import Result
 
 PROPOSAL_NAME, LIMITS_NAME = "proposal.csv", "proposal_limits.txt"
+REPORT_NAME, ACROSS_NAME, ACROSS_REPORT_NAME = "proposal_report.html", "across_files.csv", "across_files_report.html"
 
 
 @dataclass(frozen=True)
@@ -107,7 +109,7 @@ class Candidate:
     fitted_cps: float = float("nan")
     unit_before: float = float("nan")
     unit_after: float = float("nan")
-    alike: tuple | None = None  # other library ions within one peak width of the peak, as (formula, ppm); None: not looked up
+    alike: tuple | None = None  # `Library.alternatives` of the peak: other library ions it could be; None: not looked up
 
     @property
     def identity(self):
@@ -116,7 +118,8 @@ class Candidate:
             return ""
         if not self.alike:
             return "the only ion of the library within one peak width"
-        return f"ambiguous: {len(self.alike)} other ion{'s' if len(self.alike) > 1 else ''} of the library within one peak width"
+        return (f"ambiguous: {len(self.alike)} other ion{'s' if len(self.alike) > 1 else ''} of the library within one peak width "
+                "without a peak of their own")
 
 
 @dataclass(frozen=True)
@@ -131,6 +134,8 @@ class Proposal:
     before: Result
     after: Result
     limits: Limits = Limits()
+    settings: Path | None = None  # the settings file and the raw file the proposal was made from
+    raw_file: Path | None = None
 
     @property
     def kept(self):
@@ -335,7 +340,9 @@ def propose(result_path, folder=None, limits=None, settings=None, raw_file=None,
     the file processed with it, and `PROPOSAL_NAME`: every candidate with its
     verdict and every place of left-over signal without one. ``report`` is called
     with a line of text after each step. If nothing can be proposed the folder
-    holds only `PROPOSAL_NAME` and `LIMITS_NAME`.
+    holds only `PROPOSAL_NAME`, `LIMITS_NAME` and the report. The report
+    (`REPORT_NAME`, see `fairtof.extend_report`) puts first what the proposal could
+    not settle.
 
     ``limits`` (a `Limits`) are the numbers that decide; by default those of the
     section ``[extend]`` of the settings file. They are written to `LIMITS_NAME` in
@@ -410,7 +417,7 @@ def propose(result_path, folder=None, limits=None, settings=None, raw_file=None,
         left = candidates(after, decided, limits)[1]
     current = after
     if library is not None:  # a better fit shows that there is signal, not which ion it is: name what else it could be
-        judged = [replace(c, alike=alike(library, c.mass, after.fwhm(c.mass))) if c.kept else c for c in judged]
+        judged = [replace(c, alike=library.alternatives(c.mass, after.fwhm(c.mass), after.masses)) if c.kept else c for c in judged]
     _write(folder / PROPOSAL_NAME, judged, left)
     (folder / LIMITS_NAME).write_text("\n".join([
         f"Proposal for {before.path.name}, made with fairtof {fairtof.__version__}",
@@ -428,12 +435,144 @@ def propose(result_path, folder=None, limits=None, settings=None, raw_file=None,
         "the column 'identity' marks as ambiguous every peak for which the ion library knows another ion within one peak",
         "width. Such a formula stands for the signal of all of them.",
         ""]), encoding="utf-8")
-    return Proposal(folder, table, result, tuple(judged), tuple(left), before, current, limits)
+    done = Proposal(folder, table, result, tuple(judged), tuple(left), before, current, limits, Path(settings), Path(raw_file))
+    write_proposal_report(folder / REPORT_NAME, done)
+    return done
 
 
-def alike(library, mass, width):
-    """Return the ions of ``library`` within ``width`` of ``mass``, the ion at ``mass`` itself apart, as (formula, ppm)."""
-    return tuple((formula, ppm) for formula, _, ppm in library.near(mass, width) if abs(ppm) > 1.0)
+@dataclass(frozen=True)
+class AcrossPeak:
+    """One peak that is proposed from at least one of several files.
+
+    what, mass : the row of the table or the ion, and its m/z.
+    kept_in : names of the result files it is proposed from.
+    not_in : (name, why) for the files it is not proposed from.
+    listed_in : names of the files whose peak list has it already.
+    cps : its size in the files it is proposed from.
+    alike : other library ions it could be (see `Candidate.alike`), from the first of those files.
+    """
+
+    what: str
+    mass: float
+    kept_in: tuple
+    not_in: tuple
+    listed_in: tuple
+    cps: tuple
+    alike: tuple | None = None
+
+    @property
+    def stable(self):
+        """True if every file either proposes the peak or has it in its peak list already."""
+        return not self.not_in
+
+
+@dataclass(frozen=True)
+class AcrossFiles:
+    """What `propose_across` made: the proposal of each file, the peaks compared, and the table of the stable ones.
+
+    table : the peak table with the stable peaks (None if none was written; ``note`` says why).
+    results : (before, after) for each file processed with that table.
+    """
+
+    folder: Path
+    proposals: tuple
+    peaks: tuple
+    table: Path | None = None
+    results: tuple = ()
+    note: str = ""
+
+
+def _same(mass, other):
+    return abs(mass / other - 1.0) <= 1e-6
+
+
+def _mass(candidate):
+    """The m/z a candidate stands at: that of its peak if it was fitted, else that of its ion (nan for an unfitted table row)."""
+    if np.isfinite(candidate.mass):
+        return candidate.mass
+    return ion_mass(candidate.change.what) if candidate.change.action == "add" else float("nan")
+
+
+def across(proposals):
+    """Compare the proposals of several files; return an `AcrossPeak` for each peak proposed from at least one, in order of m/z.
+
+    Peaks are the same if they stand at the same m/z (within 1 ppm), whatever the
+    tables of the files call them.
+    """
+    found = []
+    for proposal in proposals:
+        for candidate in proposal.kept:
+            if not any(_same(candidate.mass, mass) for mass, _ in found):
+                found.append((candidate.mass, candidate))
+    peaks = []
+    for mass, first in sorted(found, key=lambda item: item[0]):
+        kept_in, not_in, listed_in, cps = [], [], [], []
+        for proposal in proposals:
+            name = proposal.before.path.name
+            tried = [c for c in proposal.candidates if np.isfinite(_mass(c)) and _same(_mass(c), mass)]
+            if any(c.kept for c in tried):
+                kept_in.append(name)
+                cps.append(next(c.fitted_cps for c in tried if c.kept))
+            elif any(_same(mass, listed) for listed in proposal.before.masses):
+                listed_in.append(name)
+            elif tried:
+                not_in.append((name, "tried, " + tried[-1].verdict))
+            else:
+                not_in.append((name, "no left-over signal that led to it"))
+        peaks.append(AcrossPeak(first.change.what, float(mass), tuple(kept_in), tuple(not_in), tuple(listed_in), tuple(cps), first.alike))
+    return peaks
+
+
+def propose_across(result_paths, folder=None, limits=None, report=print, whole_file=False):
+    """Make a proposal from each of several result files and compare them; return an `AcrossFiles`.
+
+    A peak proposed from one file may be noise or a compound that was there only
+    then. One that is proposed from every file, each judged on its own, is more to
+    be trusted: such peaks are called stable. ``folder`` (default: a new folder
+    ``<raw name>.across_N`` next to the first result) receives the proposal of each
+    file in a folder of its own, the comparison (`ACROSS_NAME`) and a report. If
+    all files were processed with the same settings, the stable peaks are also
+    written as one peak table, and each file is processed with it.
+    """
+    paths = [Path(path) for path in result_paths]
+    if len(paths) < 2 or len({path.resolve() for path in paths}) < len(paths):
+        raise ValueError("a comparison across files needs two or more different result files")
+    folder = Path(folder) if folder is not None else trial.new_trial_folder(paths[0], "across")
+    proposals = []
+    for path in paths:
+        report(f"{path.name}:")
+        stem = path.name.removesuffix(".nc").removesuffix(".fairtof")
+        proposals.append(propose(path, folder / stem, limits, report=report, whole_file=whole_file))
+    peaks = across(proposals)
+    stable = [peak for peak in peaks if peak.stable]
+    report(f"{len(stable)} peaks are proposed from every file, {len(peaks) - len(stable)} from some only")
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / ACROSS_NAME, "w", newline="", encoding="utf-8") as stream:
+        out = csv.writer(stream)
+        out.writerow(["peak", "mz", "stable", "proposed_from", "of_files", "cps_in_those", "not_proposed_from",
+                      "in_the_peak_list_already_of", "library_ions_within_one_peak_width"])
+        for peak in peaks:
+            out.writerow([peak.what, f"{peak.mass:.5f}", "yes" if peak.stable else "no", len(peak.kept_in), len(paths),
+                          ", ".join(f"{cps:.4g}" for cps in peak.cps), "; ".join(f"{name}: {why}" for name, why in peak.not_in),
+                          ", ".join(peak.listed_in), alternatives_text(peak.alike or ())])
+    table, results, note = None, (), ""
+    texts = {str(proposal.before.attributes.get("settings", "")) for proposal in proposals}
+    first = proposals[0]
+    changes = [c.change for c in first.kept if any(peak.stable and _same(peak.mass, c.mass) for peak in peaks)]
+    if len(texts) > 1:
+        note = ("The files were processed with different settings, so the stable peaks were not written as one peak table: "
+                f"see {ACROSS_NAME} and take them over into each table.")
+    elif not changes:
+        note = "No peak is proposed from every file, so there is no table of stable peaks."
+    else:
+        common = folder / "stable_peaks"
+        trial_settings, _ = trial.write_trial(first.settings, changes, common)
+        table = common / trial.TABLE_NAME
+        results = tuple((proposal.before, Result.open(trial.run_trial(proposal.raw_file, trial_settings))) for proposal in proposals)
+        report(f"table with the {len(changes)} stable peaks: {table}; each file was processed with it")
+    done = AcrossFiles(folder, tuple(proposals), tuple(peaks), table, results, note)
+    write_across_report(folder / ACROSS_REPORT_NAME, done)
+    return done
 
 
 def _write(path, judged, left):
@@ -449,7 +588,7 @@ def _write(path, judged, left):
             out.writerow(["proposed" if c.kept else "not proposed", str(c.change), c.name, number(c.mass, ".5f"), number(c.fitted_cps, ".4g"),
                           f"{c.place:.4f}", f"{c.cps:.4g}", number(c.unit_before * 100, ".1f"), number(c.unit_after * 100, ".1f"),
                           c.verdict.split(": ", 1)[1], ", ".join(c.others), c.identity,
-                          ", ".join(f"{formula} ({ppm:+.0f} ppm)" for formula, ppm in c.alike or ())])
+                          alternatives_text(c.alike or ())])
         for mass, cps, why in sorted(left, key=lambda item: -item[1]):
             out.writerow(["no candidate", "", "", "", "", f"{mass:.4f}", f"{cps:.4g}", "", "", why, "", "", ""])
     return path

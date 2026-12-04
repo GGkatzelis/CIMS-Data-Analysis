@@ -105,6 +105,8 @@ class Result:
             n = len(self.names)
             self.tied_to = text("peak_tied_to", [""] * n)
             self.remarks = text("peak_remarks", [""] * n)
+            self.alternatives = text("peak_alternatives", [""] * n)  # other library ions the peak could be, as text
+            self.library_used = "peak_alternatives" in names
             fields = {"separation": "peak_separation", "inflation": "peak_uncertainty_inflation",
                       "mass_error": "peak_mass_error", "resolution_measured": "peak_resolution_measured",
                       "resolution_assumed": "peak_resolution_assumed", "share_not_reproduced": "peak_share_not_reproduced",
@@ -213,7 +215,16 @@ class Result:
         if used:
             lines.append(("As calibration ion", "used" if used[0]["used"] else f"not used: {used[0]['remark']}"))
         lines.append(("Remarks", self.remarks[k] or "none"))
+        if self.library_used:
+            lines.append(("Which ion", f"{self.group(name)}: the ion library knows these within one peak width, and they have "
+                          "no peak of their own" if self.alternatives[k] else "the only ion of the library within one peak width"))
         return lines
+
+    def group(self, name):
+        """Return what the peak ``name`` stands for: its formula, and "or" every other library ion it cannot be told from."""
+        k = self.index(name)
+        others = [item.split(" (")[0] for item in self.alternatives[k].split(", ") if item]
+        return " or ".join([self.formulas[k] or self.names[k]] + others)
 
     def peaks_at(self, unit_mass):
         """Return the names of the fitted peaks at a whole-number m/z (from 0.3 below to 0.7 above it)."""

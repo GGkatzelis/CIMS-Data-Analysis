@@ -16,6 +16,17 @@ reagent_ion = "H3O+"          # copied into the result files as well; it does no
 # the files measured before it (see history below); files from before this date are left out of that.
 # changed = 2023-09-01
 
+[metadata]
+# Who answers for the data and where they were measured. All of it is optional and is written into every
+# result file. The licence of the data is for the owner of the data to decide; the software does not set it.
+# pi = "Name of the principal investigator"
+# contact = "group@institute.example"
+# institution = "Institute"
+# station = "Station or chamber"
+# project = "Campaign"
+# data_licence = "CC-BY-4.0"
+# comment = "anything else a user of the data should know"
+
 [peak_table]
 # Peak evaluation table (";"-separated: Evaluate;Compound;Formula;m_peak;...).
 # A relative path is taken from the folder of this settings file.

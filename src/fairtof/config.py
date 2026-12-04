@@ -50,7 +50,19 @@ LIMIT_SETTINGS = {
     },
 }
 
+# Who answers for the data and where they were measured: written into every result file under the name given here.
+METADATA_SETTINGS = {
+    "pi": ("creator_name", "principal investigator: who answers for the measurement and its analysis"),
+    "contact": ("creator_email", "how to reach that person or group (e-mail)"),
+    "institution": ("institution", "institution that made the measurement"),
+    "station": ("station", "station, chamber or platform of the measurement"),
+    "project": ("project", "project or campaign"),
+    "data_licence": ("license", "licence under which the data may be used (decided by the owner of the data, e.g. CC-BY-4.0)"),
+    "comment": ("comment", "anything else a user of the data should know"),
+}
+
 _ALLOWED = {
+    "metadata": set(METADATA_SETTINGS),
     "instrument": {"name", "reagent_ion", "blanked", "changed", "source_ions"},
     "peak_table": {"path", "mode", "extra_ions", "suggest_elements", "library"},
     "calibration": {"ions", "model", "search_ppm", "block", "select", "min_ions", "max_offset_ppm", "use_peak_list"},
@@ -100,6 +112,7 @@ class Config:
     extend_max_rounds: int = 4
     checks: dict = field(default_factory=lambda: {key: default for key, (default, _) in LIMIT_SETTINGS["checks"].items()})
     review_limits: dict = field(default_factory=lambda: {key: default for key, (default, _) in LIMIT_SETTINGS["review"].items()})
+    metadata: dict = field(default_factory=dict)  # the settings of [metadata] that are given, by their name there
 
     @property
     def limits(self):
@@ -263,6 +276,11 @@ def load_config(path):
         if not item.is_file():
             fail(f"ion library not found: {item}")
 
+    metadata = dict(data.get("metadata", {}))
+    for key, value in metadata.items():
+        if not isinstance(value, str) or not value.strip():
+            fail(f"'{key}' in [metadata] must be text")
+
     changed = get("instrument", "changed")
     if changed is not None:
         try:
@@ -312,5 +330,5 @@ def load_config(path):
         history=bool(get("output", "history", True)), changed=changed, library=library,
         source_ions=tuple(source_ions), extend_min_gain=limits["min_gain"], extend_wing_ratio=limits["wing_ratio"],
         extend_wing_reach=limits["wing_reach"], extend_max_rounds=max_rounds,
-        checks=numbers["checks"], review_limits=numbers["review"],
+        checks=numbers["checks"], review_limits=numbers["review"], metadata=metadata,
     )

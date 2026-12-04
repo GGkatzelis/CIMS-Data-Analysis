@@ -13,6 +13,8 @@ fairtof process  settings.toml  raw/*.h5 -o results --skip-existing   # only fil
 fairtof process  settings.toml  raw/*.h5 -o results --report          # also write a quality report
 fairtof run      settings.toml  raw/*.h5              # a window first: see every limit, agree or change, then process
 fairtof view     results/file.fairtof.nc             # look through a processed file in a window
+fairtof extend   results/file.fairtof.nc             # propose more peaks from the signal left unexplained
+fairtof extend   results/a.fairtof.nc results/b.fairtof.nc   # the same from several files: which peaks are proposed from all
 ```
 
 All settings are in one text file; `examples/ptr_h3o.toml` is a commented example. For each
@@ -38,6 +40,21 @@ keeps: its value, the first choice of the software and what it means. Agree with
 saved as a settings file first and the run reads that file, so the settings file stays the one record of a run. The window
 then processes the chosen raw files and opens the result in the viewer. No limit is fixed in the code: all are settings
 (sections `[checks]`, `[review]` and `[extend]`, see `examples/ptr_h3o.toml`).
+
+`fairtof extend` proposes more peaks for the peak list without a person looking at each of them. Candidates are rows
+of the peak table that are switched off and ions of an ion library (setting `library`) at signal the fit left unexplained;
+each is tried and kept only if the fit is better with it. The peak table is never changed: the proposal is a copy in a
+folder of its own, with a report (`proposal_report.html`) that puts first what the proposal could not settle. A better fit
+shows that there is signal, not which ion it is: where the library knows another ion within one peak width that has no
+peak of its own, the peak is marked ambiguous and named as a group ("C7H8+ or C6H6N+"). Every result file processed with
+a library names these other ions for each of its peaks. Given several result files, a proposal is made from each and the
+peaks proposed from every file are named as stable; if the files share their settings, the stable peaks are written as
+one table and each file is processed with it.
+
+Every result file states in the attribute `delivery` whether a check is outside its limit ("not for delivery: ...").
+Nothing is held back by it. Who answers for the data (section `[metadata]` of the settings: principal investigator,
+contact, institution, station, project, licence of the data) is written into every result file under the attribute
+names of the ACDD convention.
 
 Changes to the peak list can be tried from the viewer. On the page of a unit mass, mark what should be different: switch on
 an entry of the table that is switched off, add an ion by its formula, or switch off a listed peak; proposals come from the
@@ -66,6 +83,7 @@ peaks tied to their main peaks) for every spectrum.
 | `src/fairtof/fit.py` | Multi-peak fit against a peak list |
 | `src/fairtof/peaklist.py` | Peak tables, formula masses, isotopes |
 | `src/fairtof/extend.py` | Proposal for a longer peak list: candidates from the table and the ion library, each tried and kept only if the fit is better with it |
+| `src/fairtof/extend_report.py` | Reports of a proposal and of proposals across files (HTML), problems first |
 | `src/fairtof/library.py` | Library of known ions: the reference in which left-over signal is looked up |
 | `src/fairtof/diagnostics.py` | Review of a fitted file: unexplained signal, doubtful peaks |
 | `src/fairtof/evaluation.py` | Checks of each processing step, computed from the file itself |

@@ -134,11 +134,16 @@ def process_file(raw_path, config, output_directory=None, report=None):
                                           library=library, min_significance=review["significance"],
                                           min_fraction=review["min_fraction"], min_wing_fraction=review["wing_fraction"],
                                           tolerance_fwhm=review["formula_tolerance"]) if config.review else None)
+        alternatives = None
+        if library is not None:  # what else each peak could be: library ions within one peak width without a peak of their own
+            resolution = fit.peak_shape.model.resolution
+            alternatives = [library.alternatives(mass, mass / float(resolution(mass)), peak_list.masses) for mass in peak_list.masses]
         if config.history:  # compare with the files measured before on this instrument, then add this one
             numbers, start = summary(fit, evaluation, calibration_ions), str(fit.time[0])[:19]
             record = history_path(target.parent, config.instrument)
             evaluation.checks.extend(compare(numbers, start, read_history(record), Path(raw_path).name, config.changed))
-        write_result(target, raw, fit, peak_list, config, checks, calibration_ions, selection, names, evaluation, unexplained)
+        write_result(target, raw, fit, peak_list, config, checks, calibration_ions, selection, names, evaluation, unexplained,
+                     alternatives)
         if config.history:
             update_history(record, Path(raw_path).name, start, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                            f"fairtof {fairtof.__version__}", numbers)
@@ -147,7 +152,7 @@ def process_file(raw_path, config, output_directory=None, report=None):
         if config.review:
             n_unexplained = len(unexplained)
             review_files = (write_unexplained(f"{stem}.unexplained.csv", unexplained),
-                            write_peak_checks(f"{stem}.peak_checks.csv", checks),
+                            write_peak_checks(f"{stem}.peak_checks.csv", checks, alternatives),
                             write_evaluation(f"{stem}.evaluation.csv", evaluation))
         if config.report if report is None else report:
             from fairtof.report import write_report  # needs matplotlib, which is optional
