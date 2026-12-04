@@ -141,6 +141,13 @@ class PeakFitter:
             self.inflation[group["members"]] = np.sqrt((group["solve"] ** 2).sum(axis=1) * (group["design"] ** 2).sum(axis=0))
             # How much of each tied piece the group's peaks would otherwise pick up.
             group["leak"] = [(k, group["solve"][:, at : at + len(v)] @ v) for k, at, v in group["tied"]]
+            # The same as matrices, one row per tied piece, so that `fit` needs no loop over the pieces.
+            group["tied_main"] = np.array([k for k, _, _ in group["tied"]], dtype=int)
+            group["tied_leak"] = np.array([leak for _, leak in group["leak"]]).reshape(len(group["tied"]), len(group["members"]))
+            pieces = np.zeros((len(group["tied"]), group["last"] - group["first"]))
+            for row, (_, at, values) in enumerate(group["tied"]):
+                pieces[row, at : at + len(values)] = values
+            group["tied_pieces"] = pieces
 
     def _place(self, masses):
         """Return position, FWHM (both in bins) and the first and last+1 bin of the fit window of peaks."""
@@ -177,10 +184,11 @@ class PeakFitter:
             # (not from the noisy data, which would bias weak peaks).
             expected = np.tile(base[first:last], (len(spectra), 1))
             variance = np.zeros_like(group_areas)
-            for (k, at, values), (_, leak) in zip(group["tied"], group["leak"]):
-                group_areas -= areas[:, [k]] * leak
-                expected[:, at : at + len(values)] += areas[:, [k]] * values
-                variance += (sigma[:, [k]] * leak) ** 2
+            if len(group["tied_main"]):  # isotope peaks of lighter ions that reach into this group
+                main_areas = areas[:, group["tied_main"]]
+                group_areas -= main_areas @ group["tied_leak"]
+                expected += main_areas @ group["tied_pieces"]
+                variance += sigma[:, group["tied_main"]] ** 2 @ group["tied_leak"] ** 2
             expected += group_areas @ design.T
             variance += (np.clip(expected, 0.0, None) * units_per_ion) @ (solve**2).T
             areas[:, members] = group_areas
