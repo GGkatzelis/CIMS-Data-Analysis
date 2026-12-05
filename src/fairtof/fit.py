@@ -24,13 +24,13 @@ peak list.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
 from fairtof.baseline import measure_baseline
 from fairtof.masscal import Calibration, calibrate_spectrum
-from fairtof.peakshape import measure_peak_shape
+from fairtof.peakshape import PeakShape, PeakShapeModel, measure_peak_shape
 
 
 class PeakFitter:
@@ -267,6 +267,61 @@ class FileFit:
     calibration_model: str = ""
 
 
+def refine_shared_shape(raw, masses, calibrant_masses, peak_shape, isotope_peaks=None, block=10, model="power", search_ppm=300.0,
+                        half_window=4.0, reject_ppm=None, n_blocks=12, rounds=5, min_separation=2.0, min_ions=1000.0,
+                        min_profiles=20, settled=0.002):
+    """Correct the one shape that all ordinary peaks share by what the fit leaves over around separate peaks.
+
+    The shared shape is first a median over the profiles of many peaks
+    (`peakshape.measure_peak_shape` with ``pooled``). In a crowded spectrum most of
+    these have something beside them, which leaves the wings of that shape too high;
+    every peak then comes out too large and a weak neighbour too small. Here
+    ``n_blocks`` blocks spread over the file are fitted with all peaks at ``masses``.
+    Around every peak that is at least ``min_separation`` peak widths from the next
+    listed one, holds ``min_ions`` ions in the block and does not keep a shape of its
+    own, the left-over is taken in units of the peak's height; its median over all
+    such peaks is added to the shape. Neighbours in the peak list are part of the fit
+    and so do not enter; what is not in the list is on one side of some peaks only and
+    drops out of the median. Repeated up to ``rounds`` times, until the correction is
+    below ``settled`` of the peak height everywhere. Returns ``peak_shape`` unchanged
+    if fewer than ``min_profiles`` profiles are found.
+    """
+    shape_model = peak_shape.model
+    grid, masses = shape_model.grid, np.asarray(masses, dtype=float)
+    first_guess = Calibration(*raw.instrument_calibration())
+    starts = np.unique(np.linspace(0, max(raw.n_spectra - block, 0), n_blocks).astype(int))
+    prepared = []
+    for start in starts:
+        spectra = raw.spectra(start, min(start + block, raw.n_spectra)).astype(float)
+        mean = spectra.mean(axis=0)
+        calibration = calibrate_spectrum(mean, calibrant_masses, first_guess, model, search_ppm, reject_ppm).calibration
+        prepared.append((mean, calibration, measure_baseline(mean, calibration).spectrum(raw.n_samples), len(spectra)))
+    bins = np.arange(raw.n_samples, dtype=float)
+    ordinary = np.array([shape_model._own(float(mass)) is None for mass in masses], dtype=bool)
+    centre = int(np.argmin(np.abs(grid)))
+    for _ in range(rounds):
+        shared, profiles = shape_model.shapes[0], []
+        for mean, calibration, baseline, count in prepared:
+            fitter = PeakFitter(masses, calibration, shape_model, raw.n_samples, half_window, isotope_peaks)
+            areas = fitter.fit(mean, baseline, raw.units_per_ion)[0][0]
+            left_over = mean - baseline - fitter.model(areas)
+            position, fwhm, _, _ = fitter._place(masses)
+            with np.errstate(invalid="ignore"):
+                chosen = ordinary & fitter.inside & (fitter.separation >= min_separation) & (areas * count / raw.units_per_ion >= min_ions)
+            for k in np.flatnonzero(chosen):
+                height = areas[k] / (fwhm[k] * shared.area_per_height)
+                profiles.append(np.interp(position[k] + grid * fwhm[k], bins, left_over) / height)
+        if len(profiles) < min_profiles:
+            break
+        correction = np.median(profiles, axis=0)
+        values = np.clip(shared.values + correction, 0.0, None)
+        new = PeakShape(grid, values / values[centre], shared.spread, len(profiles))
+        shape_model = PeakShapeModel(shape_model.masses, [new] * len(shape_model.masses), shape_model.resolutions, shape_model.own)
+        if np.max(np.abs(correction)) < settled:
+            break
+    return replace(peak_shape, model=shape_model)
+
+
 def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=None, block=10, model="power",
              search_ppm=300.0, half_window=4.0, peak_shape=None, tied=None, reject_ppm=None, own_shape_masses=(), pooled_shape=False):
     """Turn a raw file into ions per second for every peak at ``masses``.
@@ -303,6 +358,9 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
             shape_masses = np.union1d(shape_masses, np.asarray(own_shape_masses, dtype=float))
         peak_shape = measure_peak_shape(raw, located, shape_masses, block, model, search_ppm, own_masses=own_shape_masses,
                                         pooled=pooled_shape, calibrant_masses=calibrant_masses if len(own_shape_masses) else None)
+        if pooled_shape:
+            peak_shape = refine_shared_shape(raw, masses, calibrant_masses, peak_shape, isotope_peaks, block, model, search_ppm,
+                                             half_window, reject_ppm)
     first_guess = Calibration(*raw.instrument_calibration())
     cps = np.full((raw.n_spectra, len(masses)), np.nan)
     sigma = np.full_like(cps, np.nan)

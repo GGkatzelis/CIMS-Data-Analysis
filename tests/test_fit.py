@@ -175,3 +175,46 @@ def test_an_ion_with_its_own_shape_and_its_isotope_peak_are_fitted_with_it():
     assert np.abs(tied.model(areas[0]) - data).max() < 0.005 * data.max()          # the isotope peak has the width of its ion
     plain, _ = PeakFitter([source, other], CAL, SHAPE, N, isotope_peaks=[[isotope], []]).fit(data)
     assert abs(plain[0, 0] / 2e6 - 1) > 0.1                                        # one shape for all: far off
+
+
+# ── The one shape that ordinary peaks share, corrected by what the fit leaves over ─
+
+class ManyPeaks:
+    """Gaussian peaks, well apart, as spectra of a raw file."""
+    n_samples, units_per_ion, counts_to_cps = N, 1.0, 1.0 / 30.0
+    MASSES = [41.0 + 6.0 * k for k in range(24)]
+
+    def __init__(self, masses=None, n_spectra=20):
+        self.n_spectra, self.masses = n_spectra, self.MASSES if masses is None else masses
+        self.time = np.arange(n_spectra) * 30.0
+        self._clean = spectrum([(m, 5e4) for m in self.masses], baseline=0.02)
+
+    def instrument_calibration(self):
+        return CAL.p1, CAL.p2
+
+    def spectra(self, start, stop):
+        return np.array([np.random.default_rng(i).poisson(self._clean).astype(float) for i in range(start, stop)])
+
+
+def test_a_shared_shape_with_wings_too_high_is_corrected_from_the_left_over_of_separate_peaks():
+    # Found on real data: the median over the profiles of peaks in a crowded spectrum kept 2 % of the peak height
+    # in the wings. Every peak came out some percent too large and weak neighbours negative.
+    from dataclasses import replace
+    from fairtof.fit import refine_shared_shape
+    from fairtof.peakshape import PeakShapeResult
+    raw = ManyPeaks()
+    high = PeakShape(DEFAULT_GRID, GAUSSIAN.values + 0.02 * (np.abs(DEFAULT_GRID) < 2.5), np.zeros_like(DEFAULT_GRID), 1)
+    start = PeakShapeResult(PeakShapeModel([40.0, 180.0], [high, high], [2200.0, 2200.0]), high, [], np.array([]), np.array([]), None)
+    calibrants = raw.MASSES[::4]
+    before = fit_file(raw, raw.MASSES, calibrants, model="sqrt", peak_shape=start)
+    assert np.median(before.cps.mean(axis=0) * 30.0 / 5e4) > 1.05                       # the wings counted in: too large
+    refined = refine_shared_shape(raw, raw.MASSES, calibrants, start, model="sqrt")
+    shape = refined.model.shape(100.0)
+    assert np.abs(shape.values - GAUSSIAN.values).max() < 0.004 and shape.n_profiles >= 20
+    after = fit_file(raw, raw.MASSES, calibrants, model="sqrt", peak_shape=refined)
+    assert after.cps.mean(axis=0) * 30.0 == pytest.approx(5e4, rel=0.01)
+    few = ManyPeaks(masses=ManyPeaks.MASSES[:1] + ManyPeaks.MASSES[8:9] + ManyPeaks.MASSES[-1:])
+    same = refine_shared_shape(few, few.masses, few.masses, start, model="sqrt", n_blocks=3)
+    assert same.model is start.model                                                    # too few separate peaks: left as it is
+    kept = replace(start, model=PeakShapeModel([40.0, 180.0], [high, high], [2200.0, 2200.0], own={m: (high, 2200.0) for m in raw.MASSES}))
+    assert refine_shared_shape(raw, raw.MASSES, calibrants, kept, model="sqrt").model is kept.model   # peaks with a shape of their own take no part
