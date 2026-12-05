@@ -11,13 +11,21 @@ the estimate has to be a mean. To keep it from being raised by a peak that does
 fall into the window, the window is split into parts and the median of the part
 means is used.
 
+The median of a few ion counts lies below their mean: with one ion per part on average, the
+median of eight parts is 15 % low. How far depends on nothing but the mean number of ions per
+part and follows from counting statistics (`median_of_counts`), so where the number of ions is
+known the node value is raised by that factor. Below about one ion per part the median is mostly
+zero and says too little to be corrected in full.
+
 A node of a single spectrum rests on few counts and is noisy. The baseline changes
 slowly, so it is best taken from the mean of a block of consecutive spectra.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 
@@ -49,7 +57,38 @@ class Baseline:
         return self(np.arange(n_samples))
 
 
-def measure_baseline(spectrum, calibration, window=DEFAULT_WINDOW, parts=8):
+def ions_per_unit(raw, n_spectra):
+    """Return the ions behind one unit of the mean of ``n_spectra`` spectra of ``raw`` (None if the file does not say)."""
+    one_ion = getattr(raw, "units_per_ion", None)
+    return n_spectra / one_ion if one_ion else None
+
+
+def median_of_counts(mean, parts):
+    """Return the expected median of ``parts`` independent ion counts that each have the mean ``mean``.
+
+    Exact for counts that follow the Poisson distribution, from the distribution of the middle
+    ones of ``parts`` values in order of size (for an even number the mean of the two middle ones,
+    as `numpy.median` takes it).
+    """
+    top = int(mean + 12.0 * math.sqrt(mean) + 25.0)
+    k = np.arange(top + 1)
+    below = np.minimum(np.cumsum(np.exp(-mean + k * math.log(mean) - np.array([math.lgamma(i + 1.0) for i in k]))), 1.0)
+
+    def in_order(rank):  # expected value of the rank-th smallest
+        reached = sum(math.comb(parts, j) * below**j * (1.0 - below) ** (parts - j) for j in range(rank, parts + 1))
+        return float(np.sum(1.0 - reached))
+
+    return in_order(parts // 2 + 1) if parts % 2 else 0.5 * (in_order(parts // 2) + in_order(parts // 2 + 1))
+
+
+@lru_cache(maxsize=None)
+def _median_table(parts):
+    """Mean counts per part from 0.05 to 300 and the median of ``parts`` such counts that each gives."""
+    means = np.exp(np.linspace(math.log(0.05), math.log(300.0), 90))
+    return means, np.array([median_of_counts(float(mean), parts) for mean in means])
+
+
+def measure_baseline(spectrum, calibration, window=DEFAULT_WINDOW, parts=8, ions_per_unit=None):
     """Measure the baseline of ``spectrum`` (ideally the mean of a block of spectra).
 
     ``window`` is the range, as a fraction above each whole-number m/z, that is taken
@@ -57,6 +96,11 @@ def measure_baseline(spectrum, calibration, window=DEFAULT_WINDOW, parts=8):
     means is the node value, so a peak that covers fewer than half of the parts does
     not raise the baseline. More parts reject peaks better, but each part then holds
     fewer counts, and the median of very few counts is biased low.
+
+    ``ions_per_unit`` is the number of ions behind one unit of ``spectrum`` (for the mean of a
+    block: spectra in the block divided by the signal of one ion). With it the node values are
+    corrected for that bias (`median_of_counts`); without it they are the plain medians. Above 300
+    ions per part the bias is below 0.1 % and nothing is changed.
     """
     spectrum = np.asarray(spectrum, dtype=float)
     n = len(spectrum)
@@ -78,4 +122,10 @@ def measure_baseline(spectrum, calibration, window=DEFAULT_WINDOW, parts=8):
         raise ValueError("a baseline window part is narrower than one bin; use fewer parts")
     means = (total[edges[:, 1:]] - total[edges[:, :-1]]) / width
     centre = nominal + (low + high) / 2.0
-    return Baseline(np.asarray(calibration.bin(centre), dtype=float), centre, np.median(means, axis=1))
+    values = np.median(means, axis=1)
+    if ions_per_unit is not None:
+        true_mean, median = _median_table(parts)
+        counts = values * np.median(width, axis=1) * ions_per_unit  # the median as ions per part
+        inside = (counts > median[0]) & (counts < median[-1])
+        values = np.where(inside, values * np.interp(counts, median, true_mean) / np.where(inside, counts, 1.0), values)
+    return Baseline(np.asarray(calibration.bin(centre), dtype=float), centre, values)

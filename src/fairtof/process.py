@@ -143,7 +143,7 @@ def process_file(raw_path, config, output_directory=None, report=None):
     listed = len(config.calibration_ions)  # the first candidates are those named in the settings
     shape_masses = np.array([ion_mass(ion) for ion in config.shape_ions])
     with open_raw(raw_path, config) as raw:
-        calibration_ions, selection, reject_ppm, own_shape, pooled = tuple(names), None, None, (), False
+        calibration_ions, selection, reject_ppm, own_shape, pooled, lend = tuple(names), None, None, (), False, {}
         if config.select_calibrants:
             selection = select_calibrants(raw, masses, config.block, config.calibration_model, config.search_ppm,
                                           min_ions=config.min_ions, max_offset_ppm=config.max_offset_ppm)
@@ -164,7 +164,11 @@ def process_file(raw_path, config, output_directory=None, report=None):
             extractions = getattr(raw, "extractions_per_spectrum", None)
             if extractions:
                 with np.errstate(invalid="ignore"):
-                    is_apart |= selection.ions / (min(config.block, raw.n_spectra) * extractions) > config.max_ions_per_extraction
+                    rate = selection.ions / (min(config.block, raw.n_spectra) * extractions)  # ions per extraction
+                    strong = ~is_apart & (rate > config.max_ions_per_extraction)
+                # An isotope peak of such an ion that is itself below the limit is a peak like any other.
+                lend = {float(m): config.max_ions_per_extraction / float(r) for m, r in zip(masses[strong], rate[strong])}
+                is_apart |= strong
             own_shape = masses[is_apart & (selection.found >= 0.9) & (selection.ions >= config.min_ions)]
             others = np.array([m for m in shape_masses if not np.any(np.isclose(masses[is_apart], m, rtol=1e-7))])
             if len(others) == 0 and len(own_shape):
@@ -181,7 +185,8 @@ def process_file(raw_path, config, output_directory=None, report=None):
             raw, peak_list.masses, calibration_masses, shape_masses=shape_masses,
             isotope_peaks=satellites, tied=tied,
             block=config.block, model=config.calibration_model, search_ppm=config.search_ppm,
-            half_window=config.half_window, reject_ppm=reject_ppm, own_shape_masses=own_shape, pooled_shape=pooled)
+            half_window=config.half_window, reject_ppm=reject_ppm, own_shape_masses=own_shape, pooled_shape=pooled,
+            own_shape_lend=lend)
         review = config.review_limits
         checks = peak_checks(fit, peak_list.names, review["detection"], review["max_inflation"], review["follow_correlation"],
                              review["follow_distance"])
@@ -190,6 +195,7 @@ def process_file(raw_path, config, output_directory=None, report=None):
                               min_cps=config.checks["independent_min_cps"], min_separation=config.checks["independent_min_separation"])
         library = read_library(config.library) if config.library and config.review else None
         unexplained = (unexplained_signal(fit, peak_list, extra_elements=config.suggest_elements, blanked=config.blanked,
+                                          max_attached=config.max_attached or 0,
                                           library=library, min_significance=review["significance"],
                                           min_fraction=review["min_fraction"], min_wing_fraction=review["wing_fraction"],
                                           tolerance_fwhm=review["formula_tolerance"]) if config.review else None)

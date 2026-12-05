@@ -69,3 +69,54 @@ def test_bin_axis_starting_below_mass_zero():
     assert np.isnan(cal.mass(0))
     result = measure_baseline(np.full(N, 0.08), cal)
     assert result.masses[0] == pytest.approx(1.6) and np.allclose(result.values, 0.08)
+
+
+# ── The median of few ion counts lies below their mean ─────────────────────────────
+
+@pytest.mark.parametrize("mean, parts", [(0.5, 8), (1.0, 8), (3.0, 8), (20.0, 8), (2.0, 5), (2.0, 4)])
+def test_the_expected_median_of_counts_is_what_drawn_counts_give(mean, parts):
+    from fairtof.baseline import median_of_counts
+
+    drawn = np.median(np.random.default_rng(3).poisson(mean, (200000, parts)), axis=1).mean()
+    assert median_of_counts(mean, parts) == pytest.approx(drawn, rel=0.01)
+
+
+def test_the_median_of_one_count_is_its_mean_and_many_counts_have_no_bias():
+    from fairtof.baseline import median_of_counts
+
+    assert median_of_counts(2.5, 1) == pytest.approx(2.5, rel=1e-9)
+    assert median_of_counts(1.0, 8) == pytest.approx(0.855, abs=0.002)        # 15 % low at one ion per part
+    assert median_of_counts(250.0, 8) == pytest.approx(250.0, rel=0.002)
+
+
+def test_with_the_number_of_ions_known_a_baseline_of_few_counts_is_not_too_low():
+    # 0.01 ions per bin and spectrum, ten spectra: two to six ions in each of the eight parts of a window
+    rng = np.random.default_rng(5)
+    block = np.mean([rng.poisson(np.full(N, 0.01)) for _ in range(10)], axis=0)
+    use = slice(40, 300)
+    plain = measure_baseline(block, CAL).values[use]
+    known = measure_baseline(block, CAL, ions_per_unit=10.0).values[use]
+    assert np.mean(plain) / 0.01 < 0.97
+    assert np.mean(known) / 0.01 == pytest.approx(1.0, abs=0.015)
+
+
+def test_a_baseline_of_many_counts_is_left_as_it_is():
+    rng = np.random.default_rng(6)
+    block = rng.poisson(np.full(N, 40.0)).astype(float)
+    plain, known = measure_baseline(block, CAL), measure_baseline(block, CAL, ions_per_unit=1.0)
+    assert np.allclose(known.values, plain.values, rtol=2e-3)
+    high = measure_baseline(block, CAL, ions_per_unit=1000.0)                 # beyond the table: untouched
+    assert np.array_equal(high.values[50:], plain.values[50:])
+    assert np.array_equal(measure_baseline(np.zeros(N), CAL, ions_per_unit=10.0).values, np.zeros(len(plain.values)))
+
+
+def test_a_file_that_does_not_say_what_one_ion_gives_gets_the_plain_median():
+    from fairtof.baseline import ions_per_unit
+
+    class Silent:
+        pass
+
+    class Says:
+        units_per_ion = 4.0
+
+    assert ions_per_unit(Silent(), 10) is None and ions_per_unit(Says(), 10) == 2.5

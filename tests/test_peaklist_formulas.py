@@ -55,3 +55,18 @@ def test_the_check_names_the_largest_and_never_stands_against_delivery():
     check = formula_check(names, ["", "cannot exist: x", "", "radical"], [80.0, 5.0, float("nan"), 15.0], named=1)
     assert check.passed is True and check.step == "Formulas"
     assert check.result == "2 cannot and are not reported (20 % of the signal): d (15 cps) and 1 more"
+
+
+def test_suggested_formulas_include_clusters_only_as_far_as_asked():
+    from fairtof.peaklist import candidate_formulas, ion_mass
+
+    mass = ion_mass("H6NO2+")                                          # hydrogen peroxide on NH4+
+    assert candidate_formulas(mass, 20.0) == []
+    assert [item[0] for item in candidate_formulas(mass, 20.0, attached=1)] == ["H6NO2+"]
+    water = ion_mass("H9O4+")
+    assert [item[0] for item in candidate_formulas(water, 5.0, attached=3)] == ["H9O4+"]
+    assert candidate_formulas(water, 5.0, attached=2) == []
+    # more hydrogen than even a cluster of that size can hold is never suggested
+    assert candidate_formulas(ion_mass("H13O4+"), 5.0, attached=9) == []
+    plain, more = candidate_formulas(250.18, 10.0), candidate_formulas(250.18, 10.0, attached=4)
+    assert set(plain) <= set(more)

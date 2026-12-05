@@ -80,10 +80,14 @@ block = 10                    # spectra averaged for calibration and baseline
 # A very strong peak is unlike the others: wider, with long tails (seen from about one ion per
 # extraction of the mass spectrometer upwards; these are mostly the reagent ions and their clusters).
 # Taken as a shape ion it would make every other peak too large. A calibration ion above the limit
-# below is therefore never a shape ion: it keeps the shape and width measured on itself (and so do its
-# isotope peaks) and lends them to no other peak. The limit is a first choice: set it for your detector.
+# below is therefore never a shape ion: it keeps the shape and width measured on itself and lends them
+# to no other peak. An isotope peak of it that is itself below the limit is a peak like any other: it
+# has the shape of ordinary peaks and the height (not the area) that the isotope ratio gives from its
+# ion, because the tails of the strong peak are not found beside its isotope peak.
+# The limit is a first choice: set it for your detector.
 max_ions_per_extraction = 1.0
-# The same for ions named here, whatever their size. They must be among the calibration ions.
+# The same for ions named here, whatever their size; their isotope peaks all take their shape.
+# They must be among the calibration ions.
 # own = ["H3[18O]+"]
 # If no shape ion is left, the other peaks get one shape: the median over all other calibration ions
 # used, so that the neighbours these may have drop out.
@@ -102,6 +106,7 @@ ions = ["H3[18O]+", "H5[18O]O+", "C2H5O2+", "C6H4Cl3+", "C6H4Cl2[37Cl]+", "C6H4C
 radical_ions = true
 # Largest number of molecules (water, ammonia, ...) attached to an ion in a cluster. Without this line
 # only what cannot exist at all is refused. H7O3+ has two water molecules attached to H3O+.
+# With it, the formulas suggested for unexplained signal include clusters up to that size.
 # max_attached = 2
 # Ions of the peak list that are reported whatever the test says.
 # keep = ["O4+"]

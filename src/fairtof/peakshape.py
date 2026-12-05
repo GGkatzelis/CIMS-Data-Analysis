@@ -23,7 +23,7 @@ from functools import cached_property
 
 import numpy as np
 
-from fairtof.baseline import measure_baseline
+from fairtof.baseline import ions_per_unit, measure_baseline
 from fairtof.masscal import Calibration, calibrate_spectrum, peak_position
 
 GAUSSIAN_AREA_PER_HEIGHT = np.sqrt(np.pi / np.log(2.0)) / 2.0  # 1.0645, in units of FWHM
@@ -127,9 +127,13 @@ class PeakShapeModel:
         wider and have longer tails than the ions formed in the reaction chamber, so their
         shape must not be given to other peaks, nor that of other peaks to them. Only a peak
         at exactly such an m/z gets it, and in the fit its isotope peaks (`fit.PeakFitter`).
+    lend_from : for ions of ``own``, {m/z: smallest ratio to the ion from which an isotope peak
+        takes the ion's shape}. An ion that is wide because it is very strong has isotope peaks
+        that are not: below the ratio they get the shape of ordinary peaks. An ion not named
+        here lends its shape to all its isotope peaks.
     """
 
-    def __init__(self, masses, shapes, resolutions, own=None):
+    def __init__(self, masses, shapes, resolutions, own=None, lend_from=None):
         masses = np.asarray(masses, dtype=float)
         if len(masses) == 0:
             raise ValueError("need at least one shape ion")
@@ -145,6 +149,15 @@ class PeakShapeModel:
         self._cache = {}
         self.own = dict(own or {})
         self._own_masses = np.array(sorted(self.own), dtype=float)
+        self.lend_from = dict(lend_from or {})
+
+    def lends(self, mass, ratio):
+        """True if an isotope peak of the peak at ``mass``, ``ratio`` times its size, takes the shape kept by that peak."""
+        known = self._own(float(mass))
+        if known is None:
+            return False
+        least = [limit for m, limit in self.lend_from.items() if abs(m - known) <= 1e-7 * known]
+        return not least or ratio >= least[0]
 
     def _own(self, mass):
         """The m/z among ``own`` that ``mass`` is, or None."""
@@ -225,7 +238,7 @@ class PeakShapeResult:
 
 
 def measure_peak_shape(raw, masses, shape_masses=None, block=10, model="power", search_ppm=300.0, grid=DEFAULT_GRID,
-                       own_masses=(), pooled=False, calibrant_masses=None):
+                       own_masses=(), pooled=False, calibrant_masses=None, lend_from=None):
     """Measure peak shape and resolution from isolated peaks of a raw file.
 
     ``masses`` are the m/z of strong, isolated, unsaturated peaks, normally the mass
@@ -244,6 +257,8 @@ def measure_peak_shape(raw, masses, shape_masses=None, block=10, model="power", 
     block (default: all); the others are looked for on that axis. The shape of an ion
     of ``own_masses`` is taken around the place of its m/z on that axis, not around
     the middle of its peak: the fit puts it there, and such a peak may sit beside it.
+    ``lend_from`` says from which size on an isotope peak of such an ion takes its shape
+    (see `PeakShapeModel`).
     """
     masses = np.asarray(masses, dtype=float)
     first_guess = Calibration(*raw.instrument_calibration())
@@ -251,7 +266,8 @@ def measure_peak_shape(raw, masses, shape_masses=None, block=10, model="power", 
     resolutions = [[] for _ in masses]
     is_own = np.array([np.any(np.isclose(np.asarray(own_masses, dtype=float), m, rtol=1e-7)) for m in masses], dtype=bool)
     for start in range(0, raw.n_spectra, block):
-        mean = raw.spectra(start, min(start + block, raw.n_spectra)).mean(axis=0, dtype=float)
+        stop = min(start + block, raw.n_spectra)
+        mean = raw.spectra(start, stop).mean(axis=0, dtype=float)
         if calibrant_masses is None:
             result = calibrate_spectrum(mean, masses, first_guess, model, search_ppm)
             cal, located = result.calibration, zip(result.bins, result.fwhm_bins)
@@ -259,7 +275,7 @@ def measure_peak_shape(raw, masses, shape_masses=None, block=10, model="power", 
             cal = calibrate_spectrum(mean, np.asarray(calibrant_masses, dtype=float), first_guess, model, search_ppm).calibration
             reach = cal.bin(masses * (1.0 + search_ppm * 1e-6)) - cal.bin(masses)
             located = [peak_position(mean, at, within) for at, within in zip(cal.bin(masses), reach)]
-        mean = mean - measure_baseline(mean, cal).spectrum(len(mean))
+        mean = mean - measure_baseline(mean, cal, ions_per_unit=ions_per_unit(raw, stop - start)).spectrum(len(mean))
         for i, (position, fwhm) in enumerate(located):
             if not np.isfinite(position):
                 continue
@@ -288,8 +304,8 @@ def measure_peak_shape(raw, masses, shape_masses=None, block=10, model="power", 
         chosen[found] = True
         line = _clean_resolution(np.concatenate([masses, ends]), np.concatenate([median, [np.nan, np.nan]]),
                                  np.concatenate([chosen, [False, False]]))[-2:]
-        shape_model = PeakShapeModel(ends, [pool, pool], line, own)
+        shape_model = PeakShapeModel(ends, [pool, pool], line, own, lend_from)
     else:
-        shape_model = PeakShapeModel(masses[found], [per_ion[i] for i in found], median[found], own)
+        shape_model = PeakShapeModel(masses[found], [per_ion[i] for i in found], median[found], own, lend_from)
     return PeakShapeResult(shape_model, combine_profiles(everything, grid), per_ion, median, scatter,
                            fit_resolution(masses, median))

@@ -177,6 +177,28 @@ def test_an_ion_with_its_own_shape_and_its_isotope_peak_are_fitted_with_it():
     assert abs(plain[0, 0] / 2e6 - 1) > 0.1                                        # one shape for all: far off
 
 
+def test_a_weak_isotope_peak_of_an_ion_that_is_wide_for_being_strong_is_a_peak_like_any_other():
+    # Found on real data: the 18O peak of a reagent ion with a hundred ions per extraction had the narrow shape of
+    # ordinary peaks. Drawn with the wide shape of its ion it reached into its neighbours, which came out negative.
+    # It was as high as the isotope ratio times the height of its ion: the tails of the strong peak had no part in it.
+    source = 54.05495
+    isotope, neighbour = (source + 1.9958, 0.004), source + 1.9958 + 2.0 * (source + 1.9958) / 2200.0
+    wide = PeakShape(DEFAULT_GRID, np.exp(-4.0 * np.log(2.0) * DEFAULT_GRID**2), np.zeros_like(DEFAULT_GRID), 1)
+    data = (synthetic_spectrum(N, CAL.p1, CAL.p2, [(source, 2e6)], 1100.0)
+            + spectrum([(isotope[0], 0.004 * 2e6 / 2.0), (neighbour, 800.0)]))  # ordinary width; half the width, so half the area
+    lent = PeakShapeModel([100.0], [GAUSSIAN], [2200.0], own={source: (wide, 1100.0)})
+    kept = PeakShapeModel([100.0], [GAUSSIAN], [2200.0], own={source: (wide, 1100.0)}, lend_from={source: 0.01})
+    assert lent.lends(source, 0.004) and not kept.lends(source, 0.004) and kept.lends(source, 0.01)
+    assert not kept.lends(100.0, 1.0)                                           # no shape of its own: nothing to lend
+    right, _ = PeakFitter([source, neighbour], CAL, kept, N, isotope_peaks=[[isotope], []]).fit(data)
+    wrong, _ = PeakFitter([source, neighbour], CAL, lent, N, isotope_peaks=[[isotope], []]).fit(data)
+    assert right[0] == pytest.approx([2e6, 800.0], rel=5e-3)
+    assert abs(wrong[0, 1] / 800.0 - 1) > 0.3
+    both = PeakShapeModel([100.0], [GAUSSIAN], [2200.0], own={source: (wide, 1100.0)}, lend_from={source: 0.003})
+    strong, _ = PeakFitter([source, neighbour], CAL, both, N, isotope_peaks=[[isotope], []]).fit(data)
+    assert strong[0] == pytest.approx(wrong[0])                                 # an isotope peak above the ratio takes the shape
+
+
 # ── The one shape that ordinary peaks share, corrected by what the fit leaves over ─
 
 class ManyPeaks:

@@ -85,7 +85,7 @@ class LeftOver:
 
 def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0.1, min_cps=0.0,
                        tolerance_fwhm=0.2, max_formulas=3, extra_elements=None, blanked=(), min_wing_fraction=3e-4,
-                       library=None, ranges=None):
+                       library=None, ranges=None, max_attached=0):
     """Return the peaks left over in the file-average residual, largest first.
 
     The residual (data minus baseline minus fitted peaks) is searched with a peak of
@@ -102,7 +102,8 @@ def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0
     ``peak_list`` is the `peaklist.PeakList` that was fitted; with it the report names
     the nearest peak and switched-off table entries or isotope peaks at the place.
     Candidate formulas are those within ``tolerance_fwhm`` peak widths; they are made
-    of C, H, N, O and the ``extra_elements`` (see `peaklist.candidate_formulas`).
+    of C, H, N, O and the ``extra_elements``, as clusters with up to ``max_attached`` attached
+    molecules (see `peaklist.candidate_formulas`).
     With ``library`` (a `library.Library`) the known ions within that distance are
     named first; made-up formulas follow only as far as ``max_formulas`` allows.
     Beside a fitted peak the library is searched further towards that peak, because
@@ -200,7 +201,7 @@ def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0
             inside = library.near(0.5 * (low + high), 0.5 * (high - low))
             known = sorted(((formula, exact, (exact / mass[i] - 1.0) * 1e6) for formula, exact, _ in inside),
                            key=lambda item: abs(item[2]))[:max_formulas]
-        made_up = [item for item in candidate_formulas(mass[i], tolerance / mass[i] * 1e6, extra=extra_elements)
+        made_up = [item for item in candidate_formulas(mass[i], tolerance / mass[i] * 1e6, extra=extra_elements, attached=max_attached)
                    if not any(abs(item[1] / other[1] - 1.0) * 1e6 <= 1.0 for other in known)]
         formulas = tuple(known + made_up)[:max_formulas]
         report.append(Unexplained(float(mass[i]), float(area[i] * fit.counts_to_cps), float(own_sigma[i] * fit.counts_to_cps),

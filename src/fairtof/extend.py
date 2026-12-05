@@ -224,7 +224,8 @@ def local_trial(raw_file, trial_settings, base, state, units, library=None):
         library = read_library(config.library)
     places = unexplained_signal(fit, part, extra_elements=config.suggest_elements, blanked=config.blanked, library=library,
                                 min_significance=review["significance"], min_fraction=review["min_fraction"],
-                                min_wing_fraction=review["wing_fraction"], tolerance_fwhm=review["formula_tolerance"], ranges=ranges)
+                                min_wing_fraction=review["wing_fraction"], tolerance_fwhm=review["formula_tolerance"], ranges=ranges,
+                                max_attached=config.max_attached or 0)
     with np.errstate(invalid="ignore"):
         mean = np.nanmean(fit.cps, axis=0) if len(fit.cps) else np.full(len(part.peaks), np.nan)
     return state.updated(units, part.names, part.masses, mean, ["; ".join(check.remarks) for check in checks],

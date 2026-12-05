@@ -395,7 +395,7 @@ EXTRA_ELEMENTS = {"S": (0, False), "Si": (2, False), "P": (1, True), "F": (-1, T
                   "I": (-1, True)}
 
 
-def candidate_formulas(mass, tolerance_ppm, max_n=2, max_o=8, radicals=False, extra=None):
+def candidate_formulas(mass, tolerance_ppm, max_n=2, max_o=8, radicals=False, extra=None, attached=0):
     """Return ion formulas CcHhNnOo+ whose m/z lies within ``tolerance_ppm`` of ``mass``.
 
     The result is a list of (formula, m/z, deviation in ppm), closest first. Only
@@ -407,6 +407,10 @@ def candidate_formulas(mass, tolerance_ppm, max_n=2, max_o=8, radicals=False, ex
     largest number of its atoms, e.g. ``{"S": 1, "Si": 3}``. Which elements can occur
     depends on the ionisation and on what is sampled; every element added makes the
     list longer and the right formula harder to tell, so add only what is expected.
+
+    ``attached`` is the largest number of molecules attached to the ion in a cluster, each of
+    which lets the formula hold two more hydrogen atoms (see `formula_problem`): with 1,
+    H6NO2+ (hydrogen peroxide on NH4+) is found, with 0 it is not.
 
     At the mass accuracy of an unexplained shoulder several formulas usually fit;
     the list narrows the choice, it does not make it.
@@ -434,7 +438,7 @@ def candidate_formulas(mass, tolerance_ppm, max_n=2, max_o=8, radicals=False, ex
                     break
                 for c in range(int((rest + window) / c_mass) + 1):
                     h = round((rest - c * c_mass) / h_mass)
-                    if h < 0 or h > 2 * c + n + 3 + more_h:
+                    if h < 0 or h > 2 * c + n + 3 + more_h + 2 * attached:
                         continue
                     if not radicals and (h + n + odd) % 2 == 0:
                         continue
@@ -442,5 +446,7 @@ def candidate_formulas(mass, tolerance_ppm, max_n=2, max_o=8, radicals=False, ex
                     if abs(exact - mass) <= window and c + h + n + o > 0:
                         parts = [(s, k) for s, k in [("C", c), ("H", h), ("N", n), ("O", o)] + others if k]
                         formula = "".join(s if k == 1 else f"{s}{k}" for s, k in parts) + "+"
+                        if attached and formula_problem(formula, attached):
+                            continue  # more hydrogen than its atoms can hold even as a cluster
                         found.append((formula, exact, (exact / mass - 1.0) * 1e6))
     return sorted(found, key=lambda item: abs(item[2]))

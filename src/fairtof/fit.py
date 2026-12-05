@@ -28,7 +28,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from fairtof.baseline import measure_baseline
+from fairtof.baseline import ions_per_unit, measure_baseline
 from fairtof.masscal import Calibration, calibrate_spectrum
 from fairtof.peakshape import PeakShape, PeakShapeModel, measure_peak_shape
 
@@ -114,14 +114,19 @@ class PeakFitter:
             if np.any(sat_mass <= self.masses[k]):
                 raise ValueError(f"isotope peaks must be heavier than their main peak at {self.masses[k]}")
             # An ion that keeps its own shape and width gives them to its isotope peaks: they are the same ion.
-            like = self.masses[k] if getattr(self._peak_shape, "own", None) and self._peak_shape._own(float(self.masses[k])) is not None else None
-            sat_pos, sat_fwhm, sat_low, sat_high = self._place(sat_mass, like)
+            # Not so where the ion has them for being very strong and the isotope peak is not (`PeakShapeModel.lends`).
+            lends = getattr(self._peak_shape, "lends", None)
+            likes = [self.masses[k] if lends is not None and lends(self.masses[k], ratio) else None for _, ratio in satellites]
+            placed = [self._place(np.array([mass]), like) for (mass, _), like in zip(satellites, likes)]
             own, column = group_of[k]
-            for (mass, ratio), pos, width, lo, hi in zip(satellites, sat_pos, sat_fwhm, sat_low, sat_high):
+            for (mass, ratio), like, (pos, width, lo, hi) in zip(satellites, likes, placed):
+                pos, width, lo, hi = pos[0], width[0], int(lo[0]), int(hi[0])
                 lo, hi = max(lo, 0), min(hi, n_samples)
                 if hi <= lo:
                     continue
                 values = ratio * self._unit_peak(mass, pos, width, lo, hi, like)
+                if like is None and lends is not None and self._peak_shape._own(float(self.masses[k])) is not None:
+                    values = values * self._height_ratio(self.masses[k], mass)
                 group = self._groups[own]
                 a, b = max(lo, group["first"]), min(hi, group["last"])
                 pieces = [(lo, hi)]
@@ -162,6 +167,17 @@ class PeakFitter:
         low = np.floor(position - self._half_window * fwhm).astype(int)
         high = np.ceil(position + self._half_window * fwhm).astype(int) + 1
         return position, fwhm, low, high
+
+    def _height_ratio(self, main, mass):
+        """Return the height of a unit-area peak with the shape kept by the ion at ``main`` over that of an ordinary one at ``mass``.
+
+        Both on a scale of relative mass. An isotope peak that does not take the shape of its very strong ion
+        is as high as the isotope ratio times the height of that ion, not as large as the ratio times its area:
+        the tails that make the strong peak wide are not found beside its isotope peak.
+        """
+        kept, plain = self._peak_shape.shape(main), self._peak_shape.shape(mass)
+        height = lambda shape, at: float(np.max(shape.values)) * float(self._peak_shape.resolution(at)) / shape.area_per_height
+        return height(kept, main) / height(plain, mass)
 
     def _unit_peak(self, mass, position, fwhm, low, high, like=None):
         """Return a peak of unit area sampled on bins ``low`` to ``high`` (exclusive), with the shape of the peak at ``like``."""
@@ -295,7 +311,8 @@ def refine_shared_shape(raw, masses, calibrant_masses, peak_shape, isotope_peaks
         spectra = raw.spectra(start, min(start + block, raw.n_spectra)).astype(float)
         mean = spectra.mean(axis=0)
         calibration = calibrate_spectrum(mean, calibrant_masses, first_guess, model, search_ppm, reject_ppm).calibration
-        prepared.append((mean, calibration, measure_baseline(mean, calibration).spectrum(raw.n_samples), len(spectra)))
+        prepared.append((mean, calibration, measure_baseline(mean, calibration, ions_per_unit=ions_per_unit(raw, len(spectra))).spectrum(raw.n_samples),
+                         len(spectra)))
     bins = np.arange(raw.n_samples, dtype=float)
     ordinary = np.array([shape_model._own(float(mass)) is None for mass in masses], dtype=bool)
     centre = int(np.argmin(np.abs(grid)))
@@ -316,14 +333,16 @@ def refine_shared_shape(raw, masses, calibrant_masses, peak_shape, isotope_peaks
         correction = np.median(profiles, axis=0)
         values = np.clip(shared.values + correction, 0.0, None)
         new = PeakShape(grid, values / values[centre], shared.spread, len(profiles))
-        shape_model = PeakShapeModel(shape_model.masses, [new] * len(shape_model.masses), shape_model.resolutions, shape_model.own)
+        shape_model = PeakShapeModel(shape_model.masses, [new] * len(shape_model.masses), shape_model.resolutions, shape_model.own,
+                                     shape_model.lend_from)
         if np.max(np.abs(correction)) < settled:
             break
     return replace(peak_shape, model=shape_model)
 
 
 def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=None, block=10, model="power",
-             search_ppm=300.0, half_window=4.0, peak_shape=None, tied=None, reject_ppm=None, own_shape_masses=(), pooled_shape=False):
+             search_ppm=300.0, half_window=4.0, peak_shape=None, tied=None, reject_ppm=None, own_shape_masses=(), pooled_shape=False,
+             own_shape_lend=None):
     """Turn a raw file into ions per second for every peak at ``masses``.
 
     The file is processed in blocks of ``block`` spectra. For each block the mean
@@ -341,6 +360,8 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
     the others (see `masscal.calibrate_spectrum`). ``own_shape_masses`` are ions that
     keep the shape and resolution measured on themselves (see `peakshape.PeakShapeModel`);
     ``pooled_shape`` gives the other peaks one shape (see `peakshape.measure_peak_shape`).
+    ``own_shape_lend`` says, for ions of ``own_shape_masses``, from which ratio to the ion on an
+    isotope peak takes the ion's shape (`peakshape.PeakShapeModel`); an ion not named lends it to all.
     """
     all_masses = np.asarray(masses, dtype=float)
     tied = list(tied) if tied is not None else [None] * len(all_masses)
@@ -357,7 +378,8 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
         if shape_masses is not None and len(own_shape_masses):
             shape_masses = np.union1d(shape_masses, np.asarray(own_shape_masses, dtype=float))
         peak_shape = measure_peak_shape(raw, located, shape_masses, block, model, search_ppm, own_masses=own_shape_masses,
-                                        pooled=pooled_shape, calibrant_masses=calibrant_masses if len(own_shape_masses) else None)
+                                        pooled=pooled_shape, calibrant_masses=calibrant_masses if len(own_shape_masses) else None,
+                                        lend_from=own_shape_lend)
         if pooled_shape:
             peak_shape = refine_shared_shape(raw, masses, calibrant_masses, peak_shape, isotope_peaks, block, model, search_ppm,
                                              half_window, reject_ppm)
@@ -373,7 +395,7 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
         spectra = raw.spectra(start, stop).astype(float)
         mean = spectra.mean(axis=0)
         calibrated = calibrate_spectrum(mean, calibrant_masses, first_guess, model, search_ppm, reject_ppm)
-        nodes_here = measure_baseline(mean, calibrated.calibration)
+        nodes_here = measure_baseline(mean, calibrated.calibration, ions_per_unit=ions_per_unit(raw, stop - start))
         baseline = nodes_here.spectrum(raw.n_samples)
         fitter = PeakFitter(masses, calibrated.calibration, peak_shape.model, raw.n_samples, half_window, isotope_peaks)
         areas, area_sigma = fitter.fit(spectra, baseline, raw.units_per_ion)
