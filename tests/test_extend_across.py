@@ -12,7 +12,7 @@ import pytest
 from fairtof import extend, trial
 from fairtof.cli import main
 from fairtof.config import load_config
-from fairtof.extend import Candidate, across, propose, propose_across
+from fairtof.extend import Candidate, across, propose_across
 from fairtof.extend_report import reason_class, write_proposal_report
 from fairtof.peaklist import ion_mass
 from fairtof.process import process_file

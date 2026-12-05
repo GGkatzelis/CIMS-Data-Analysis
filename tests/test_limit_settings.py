@@ -115,12 +115,12 @@ def test_the_limits_of_the_review_decide_what_is_reported(folder, tmp_path):
 
 
 @pytest.mark.parametrize("text, message", [
-    ("[checks]\ncalibration_ppm = 0\n", "'calibration_ppm' in \[checks\] must be a number above 0"),
+    ("[checks]\ncalibration_ppm = 0\n", r"'calibration_ppm' in \[checks\] must be a number above 0"),
     ("[checks]\nnot_reproduced = \"5 %\"\n", "must be a number above 0"),
-    ("[checks]\nnoise_low = 1.5\n", "'noise_low' in \[checks\] must be below 'noise_high'"),
+    ("[checks]\nnoise_low = 1.5\n", r"'noise_low' in \[checks\] must be below 'noise_high'"),
     ("[checks]\nmisfit = 0.1\n", "unknown setting"),
     ("[review]\nfollow_correlation = 1\n", "must be a number above 0 and below 1"),
-    ("[review]\ndetection = -3\n", "'detection' in \[review\] must be a number above 0"),
+    ("[review]\ndetection = -3\n", r"'detection' in \[review\] must be a number above 0"),
     ("[review]\nsignificance = true\n", "must be a number above 0"),
 ])
 def test_wrong_limits_are_refused_with_the_reason(folder, text, message):
