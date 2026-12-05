@@ -143,5 +143,30 @@ def test_an_ion_named_to_keep_its_own_shape_is_fitted_with_it_and_the_others_are
 def test_an_ion_to_keep_its_own_shape_must_be_a_calibration_ion(folder):
     text = SETTINGS.format(line="") + 'ions = ["H3[18O]+", "C3H7O+", "C7H9+"]\n[peak_shape]\nown = ["O2+"]\n'
     (folder / "bad.toml").write_text(text, encoding="utf-8")
-    with pytest.raises(ValueError, match="'own' in \[peak_shape\]"):
+    with pytest.raises(ValueError, match="'own' in .peak_shape."):
+        load_config(folder / "bad.toml")
+
+
+def test_a_peak_with_too_many_ions_per_extraction_never_gives_the_shape_of_the_others(folder, tmp_path):
+    # O2+ (with its shoulder) holds 0.58 ions per extraction here, the others 0.05. With the limit between the
+    # two it keeps its own shape without being named, exactly as if it were named under 'own'.
+    ions = 'ions = ["O2+", "H3[18O]+", "C3H7O+", "C7H9+", "C6H4Cl3+"]\n'
+    texts = {"auto": ions + "[peak_shape]\nmax_ions_per_extraction = 0.3\n", "named": ions + '[peak_shape]\nown = ["O2+"]\n',
+             "off": ions + "[peak_shape]\nmax_ions_per_extraction = 5\n"}
+    results = {}
+    for name, text in texts.items():
+        (folder / f"{name}.toml").write_text(SETTINGS.format(line="") + text, encoding="utf-8")
+        results[name] = Result.open(process_file(folder / "raw.h5", load_config(folder / f"{name}.toml"), tmp_path / name).result)
+    assert np.array_equal(results["auto"].cps, results["named"].cps, equal_nan=True)
+    k = results["auto"].names.index("Oxygen_32")
+    truth = 500000.0 / 30.0
+    assert np.nanmean(results["auto"].cps[:, k]) == pytest.approx(truth, rel=0.01)
+    assert abs(np.nanmean(results["off"].cps[:, k]) / truth - 1) > 0.03       # above every peak: the rule does nothing
+    assert load_config(folder / "named.toml").max_ions_per_extraction == 1.0    # the first choice
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "true", '"many"'])
+def test_the_limit_of_ions_per_extraction_must_be_a_number_above_zero(folder, value):
+    (folder / "bad.toml").write_text(SETTINGS.format(line="") + f"[peak_shape]\nmax_ions_per_extraction = {value}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="max_ions_per_extraction"):
         load_config(folder / "bad.toml")

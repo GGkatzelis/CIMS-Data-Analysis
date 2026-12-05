@@ -34,6 +34,7 @@ class TofDaqFile:
     time : acquisition start of each spectrum, ``datetime64[ns]`` in UTC.
     counts_to_cps : factor that turns a sum of raw spectrum values into ions per second.
     units_per_ion : raw spectrum value recorded for one ion.
+    extractions_per_spectrum : how many extractions of the mass spectrometer were added up for one spectrum.
     software : acquisition software version string, or "" if not recorded.
     """
 
@@ -59,6 +60,7 @@ class TofDaqFile:
         tof_period = float(_scalar(self._h5["TimingData"].attrs, "TofPeriod")) * 1e-9  # ns -> s
         n_waveforms = float(_scalar(root, "NbrWaveforms"))
         self.units_per_ion = single_ion_signal / sample_interval
+        self.extractions_per_spectrum = n_waveforms
         self.counts_to_cps = sample_interval / single_ion_signal / (n_waveforms * tof_period)
         self.software = str(_scalar(root, "IC_SoftwareVersion")) if "IC_SoftwareVersion" in root else ""
 

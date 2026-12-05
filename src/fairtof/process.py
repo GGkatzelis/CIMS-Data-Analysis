@@ -132,12 +132,18 @@ def process_file(raw_path, config, output_directory=None, report=None):
             else:  # the ions used; those named in the settings if any of them is, because they were chosen as clean
                 named = masses[:listed][selection.used[:listed]]
                 shape_masses = named if len(named) else masses[selection.used]
-            # Ions named to keep their own shape (settings, [peak_shape] own) do so if they are present and strong,
-            # whatever their width, and lend their shape to no other peak.
+            # A peak with more ions per extraction than the detector takes one by one (settings, [peak_shape]
+            # max_ions_per_extraction) has another shape than all others: wider, with longer tails. It must not give
+            # the shape of other peaks. It keeps the shape and width measured on itself, and so do the ions named
+            # for that ([peak_shape] own), if they are present and strong.
             apart = np.array([ion_mass(ion) for ion in config.own_shape_ions])
             is_apart = np.array([np.any(np.isclose(apart, m, rtol=1e-7)) for m in masses], dtype=bool)
+            extractions = getattr(raw, "extractions_per_spectrum", None)
+            if extractions:
+                with np.errstate(invalid="ignore"):
+                    is_apart |= selection.ions / (min(config.block, raw.n_spectra) * extractions) > config.max_ions_per_extraction
             own_shape = masses[is_apart & (selection.found >= 0.9) & (selection.ions >= config.min_ions)]
-            others = np.array([m for m in shape_masses if not np.any(np.isclose(apart, m, rtol=1e-7))])
+            others = np.array([m for m in shape_masses if not np.any(np.isclose(masses[is_apart], m, rtol=1e-7))])
             if len(others) == 0 and len(own_shape):
                 # Every shape ion named keeps its shape to itself: the other ions used give the shape of the rest. They
                 # were not chosen as free of neighbours, so one shape is taken as the median over all of them.
