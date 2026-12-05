@@ -151,13 +151,18 @@ class PeakShapeModel:
         self._own_masses = np.array(sorted(self.own), dtype=float)
         self.lend_from = dict(lend_from or {})
 
-    def lends(self, mass, ratio):
-        """True if an isotope peak of the peak at ``mass``, ``ratio`` times its size, takes the shape kept by that peak."""
+    def lend_limit(self, mass):
+        """The smallest ratio from which an isotope peak takes the shape kept by the peak at ``mass`` (None: it keeps none)."""
         known = self._own(float(mass))
         if known is None:
-            return False
+            return None
         least = [limit for m, limit in self.lend_from.items() if abs(m - known) <= 1e-7 * known]
-        return not least or ratio >= least[0]
+        return least[0] if least else 0.0
+
+    def lends(self, mass, ratio):
+        """True if an isotope peak of the peak at ``mass``, ``ratio`` times its size, takes the shape kept by that peak."""
+        limit = self.lend_limit(mass)
+        return limit is not None and ratio >= limit
 
     def _own(self, mass):
         """The m/z among ``own`` that ``mass`` is, or None."""

@@ -115,17 +115,21 @@ class PeakFitter:
                 raise ValueError(f"isotope peaks must be heavier than their main peak at {self.masses[k]}")
             # An ion that keeps its own shape and width gives them to its isotope peaks: they are the same ion.
             # Not so where the ion has them for being very strong and the isotope peak is not (`PeakShapeModel.lends`).
-            lends = getattr(self._peak_shape, "lends", None)
-            likes = [self.masses[k] if lends is not None and lends(self.masses[k], ratio) else None for _, ratio in satellites]
-            placed = [self._place(np.array([mass]), like) for (mass, _), like in zip(satellites, likes)]
+            limit = self._peak_shape.lend_limit(self.masses[k]) if hasattr(self._peak_shape, "lend_limit") else None
+            lent = np.array([limit is not None and ratio >= limit for _, ratio in satellites], dtype=bool)
+            sat_pos, sat_fwhm = np.empty(len(satellites)), np.empty(len(satellites))
+            sat_low, sat_high = np.empty(len(satellites), dtype=int), np.empty(len(satellites), dtype=int)
+            for chosen, like in ((lent, self.masses[k]), (~lent, None)):
+                if chosen.any():
+                    sat_pos[chosen], sat_fwhm[chosen], sat_low[chosen], sat_high[chosen] = self._place(sat_mass[chosen], like)
             own, column = group_of[k]
-            for (mass, ratio), like, (pos, width, lo, hi) in zip(satellites, likes, placed):
-                pos, width, lo, hi = pos[0], width[0], int(lo[0]), int(hi[0])
-                lo, hi = max(lo, 0), min(hi, n_samples)
+            for (mass, ratio), takes, pos, width, lo, hi in zip(satellites, lent, sat_pos, sat_fwhm, sat_low, sat_high):
+                like = self.masses[k] if takes else None
+                lo, hi = max(int(lo), 0), min(int(hi), n_samples)
                 if hi <= lo:
                     continue
                 values = ratio * self._unit_peak(mass, pos, width, lo, hi, like)
-                if like is None and lends is not None and self._peak_shape._own(float(self.masses[k])) is not None:
+                if limit is not None and not takes:
                     values = values * self._height_ratio(self.masses[k], mass)
                 group = self._groups[own]
                 a, b = max(lo, group["first"]), min(hi, group["last"])
