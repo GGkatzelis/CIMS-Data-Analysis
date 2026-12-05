@@ -7,6 +7,7 @@
   "Do strong, separate peaks sit at the mass of their formula?": null,
   "Do the calibration ions lie on the fitted mass axis?": true,
   "Does the baseline match the mean signal in peak-free windows (195 windows)?": true,
+  "How many fitted peaks lie outside the mass range of the calibration ions (m/z 21 to 183), where the mass axis is carried on untested?": true,
   "How much does the baseline change during the file (5th to 95th percentile)?": true,
   "How much of the signal at unit masses with listed peaks does the fit not reproduce (signal-weighted)?": true,
   "How much of the signal lies at unit masses without any peak in the list?": true,
@@ -555,9 +556,10 @@
   },
   "check_passed": {
    "shape": [
-    14
+    15
    ],
    "values": [
+    1.0,
     1.0,
     1.0,
     1.0,
@@ -1837,6 +1839,7 @@
   "check_limit": [
    "10 ppm",
    "for information",
+   "for information",
    "10 ppm",
    "",
    "",
@@ -1853,6 +1856,7 @@
   "check_question": [
    "Do the calibration ions lie on the fitted mass axis?",
    "In how many blocks of spectra was a calibration ion missing or left out?",
+   "How many fitted peaks lie outside the mass range of the calibration ions (m/z 21 to 183), where the mass axis is carried on untested?",
    "How well is a calibration ion reproduced when the mass axis is fitted without it?",
    "Do strong, separate peaks sit at the mass of their formula?",
    "Do strong, separate peaks have the width the fit assumed?",
@@ -1869,6 +1873,7 @@
   "check_result": [
    "95 % of residuals within 2.7 ppm (largest 4.1 ppm)",
    "0 of 3 blocks",
+   "0 below and 0 above, of 15 peaks; they hold 0.0 % of the fitted signal",
    "95 % within 3.3 ppm; the lightest and heaviest ion (outside the others): typically 0.8 ppm",
    "could not be tested",
    "could not be tested",
@@ -1883,6 +1888,7 @@
    "0 earlier files: too few to say (needs 5)"
   ],
   "check_step": [
+   "Mass calibration",
    "Mass calibration",
    "Mass calibration",
    "Mass calibration",

@@ -22,6 +22,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import warnings
+
 import numpy as np
 
 from fairtof.baseline import DEFAULT_WINDOW
@@ -339,6 +341,16 @@ def _checks(fit, ev, left_out=None, limits=None):
     short = int(np.sum(~np.all(np.isfinite(fit.calibration_residual_ppm), axis=1)))
     add("Mass calibration", "In how many blocks of spectra was a calibration ion missing or left out?", short,
         f"{short} of {len(fit.block_start)} blocks", "for information", True)
+    low, high = float(np.min(fit.calibrant_masses)), float(np.max(fit.calibrant_masses))
+    below, above = fit.masses < low, fit.masses > high
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # a peak without any value
+        signal = np.nan_to_num(np.nanmean(fit.cps, axis=0))
+    share = 100.0 * signal[below | above].sum() / signal.sum() if signal.sum() > 0 else 0.0
+    add("Mass calibration", f"How many fitted peaks lie outside the mass range of the calibration ions (m/z {low:.0f} to {high:.0f}), "
+        "where the mass axis is carried on untested?", int(below.sum() + above.sum()),
+        f"{int(below.sum())} below and {int(above.sum())} above, of {len(fit.masses)} peaks; they hold {share:.1f} % of the fitted signal",
+        "for information", True)
     if left_out is not None:
         inner = np.abs(left_out[:, np.argsort(fit.calibrant_masses)[1:-1]])  # without the two ions at the ends
         p95 = np.nanpercentile(inner, 95) if np.any(np.isfinite(inner)) else np.nan
