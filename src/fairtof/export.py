@@ -256,7 +256,13 @@ def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ion
             variable("unit_mass_listed", ("unit_mass",), evaluation.unit_listed.astype(float), "1", "1 if the peak list has a peak at this unit mass")
             if evaluation.unit_source is not None:
                 variable("unit_mass_source_ion", ("unit_mass",), evaluation.unit_source.astype(float), "1",
-                         "1 if an ion from the ion source (settings: source_ions) lies at this unit mass")
+                         "1 if an ion from the ion source (settings: source_ions) lies at this unit mass, or such ions and "
+                         "their isotope peaks hold more of its signal than the limit source_share")
+                variable("peak_source_share", ("peak",), evaluation.source_share, "1",
+                         "share of the fitted signal at the unit mass of the peak that the ions from the ion source and their isotope peaks hold")
+                variable("peak_beside_source", ("peak",), evaluation.beside_source.astype(float), "1",
+                         "1 if the peak is no ion from the ion source but stands beside them (peak_source_share above the limit): "
+                         "its value is uncertain and it takes no part in the checks that decide on delivery")
             if evaluation.leave_one_out_ppm is not None:
                 variable("calibration_leave_one_out", ("block", "calibration_ion"), evaluation.leave_one_out_ppm, "ppm",
                          "mass error of each calibration ion when the mass axis of the block is fitted without it")

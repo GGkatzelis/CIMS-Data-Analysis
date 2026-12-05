@@ -373,16 +373,22 @@ def identify(fit, peak_list, evaluation, alternatives=None, satellites=None, n_s
     return found
 
 
-def isotope_check(identities, limit=0.05, named=5):
+def isotope_check(identities, limit=0.05, named=5, apart=None):
     """Return the `evaluation.Check` of the isotope ratios: does a peak have at least the isotope signal its formula needs?
 
     A ratio below that of the formula is outside the limit: isotopes cannot be missing.
     One above it is counted for information: other ions can lie at the place of the
     isotope peak, and that is left-over signal, reported as such. The ``named``
-    largest peaks of each kind are named.
+    largest peaks of each kind are named. ``apart`` marks peaks (True) that are not
+    judged: the ions from the ion source, whose isotope peaks are not as wide as
+    they are, and the peaks beside them; how many of these fall short is told.
     """
-    tested = [item for item in identities if item.isotope_step]
+    apart = np.zeros(len(identities), dtype=bool) if apart is None else np.asarray(apart, dtype=bool)
+    aside = [item for item, out in zip(identities, apart) if out and item.isotope_step and item.listed.isotope == "does not fit"]
+    tested = [item for item, out in zip(identities, apart) if item.isotope_step and not out]
     question = f"Do peaks whose isotope peak stands free ({len(tested)}) have the isotope signal their formula needs?"
+    if apart.any():
+        question = question[:-1] + " (the ions from the ion source and the peaks beside them apart)?"
     if not tested:
         return Check("Isotopes", question, "no isotope peak could be measured", f"{100 * limit:g} % or 3 uncertainties", None)
     low = [item for item in tested if item.listed.isotope == "does not fit"]
@@ -395,4 +401,5 @@ def isotope_check(identities, limit=0.05, named=5):
     result = f"{len(tested) - len(low) - len(high)} have the ratio of their formula"
     result += f"; {len(low)} too little: {some(low)}" if low else ""
     result += f"; {len(high)} more (other signal at the place of the isotope peak, which decides nothing)" if high else ""
+    result += f"; apart, too little: {some(aside)}" if aside else ""
     return Check("Isotopes", question, result, f"none below by more than {100 * limit:g} % or 3 uncertainties", not low)

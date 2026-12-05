@@ -28,6 +28,7 @@ import numpy as np
 
 from fairtof.baseline import DEFAULT_WINDOW
 from fairtof.masscal import leave_one_out_ppm, peak_position
+from fairtof.peaklist import isotope_peaks
 
 # Limits of the checks in `evaluate` unless others are given: the defaults of the section [checks] of the settings.
 LIMITS = {
@@ -39,6 +40,7 @@ LIMITS = {
     "baseline_excess": 0.10,  # median relative difference of peak-free signal and baseline
     "noise_ratio": (0.8, 1.3),  # median scatter / counting uncertainty
     "isotope_ratio": 0.05,  # deviation of an isotope ratio from natural abundance
+    "source_share": 0.05,  # a peak is beside an ion from the ion source if such ions hold more than this of its unit mass
 }
 
 
@@ -142,7 +144,12 @@ class Evaluation:
     unit_mass, unit_signal, unit_misfit, unit_leftover, unit_listed : per whole-number
         m/z with significant signal: the signal (cps), the shares the fit does not
         reproduce, and whether the peak list has a peak there at all.
-    unit_source : per the same m/z, whether an ion from the ion source lies there (None: none named).
+    unit_source : per the same m/z, whether an ion from the ion source lies there or such ions and
+        their isotope peaks hold more of the signal than the limit ``source_share`` (None: none named).
+    source_related : per peak, True for the ions from the ion source and their listed isotope peaks (None: none named).
+    source_share : per peak, the share of the fitted signal at its unit mass that the ions from the
+        ion source and their isotope peaks hold (None: none named). A peak that is not one of them
+        and has more than the limit beside it is uncertain: see `Evaluation.beside_source`.
     limits : the limits the checks were made with (keys as in `LIMITS`).
     node_mass, node_baseline, node_excess, node_expected, node_clean : per baseline
         window: m/z, baseline (cps per bin), relative difference between the mean
@@ -173,6 +180,15 @@ class Evaluation:
     leave_one_out_ppm: np.ndarray | None = None
     unit_source: np.ndarray | None = None
     limits: dict | None = None
+    source_related: np.ndarray | None = None
+    source_share: np.ndarray | None = None
+
+    @property
+    def beside_source(self):
+        """Per peak: True if it is no ion from the ion source but such ions hold more than the limit of its unit mass."""
+        if self.source_share is None:
+            return np.zeros(len(self.peaks), dtype=bool)
+        return ~self.source_related & (self.source_share > (self.limits or LIMITS)["source_share"])
 
 
 class _Sums:
@@ -241,6 +257,52 @@ def isotope_ratios(fit, peak_list, significance=10.0):
     return ratios
 
 
+def source_shares(masses, mean, formulas, satellites, tied_to, source_masses, isotope_threshold=1e-4, same_ppm=1.0):
+    """Say for each peak how much of the fitted signal at its unit mass belongs to the ions from the ion source.
+
+    These ions are thousands of times stronger than the compounds measured, so a compound peak
+    at the unit mass of one of them, or of one of their isotope peaks, stands on their tails
+    and is as uncertain as the shape of those tails. ``satellites`` are the isotope peaks the
+    fit added to each peak (``peak_list.isotope_peaks(tied=...)``), ``tied_to`` the main peak of
+    each tied peak (-1: fitted freely). A unit mass is everything from 0.2 below to 0.8 above a
+    whole number. Returns (related, share): ``related`` is True for the ions at
+    ``source_masses`` and their listed isotope peaks; ``share`` is the part of the signal at
+    the unit mass of each peak that those and the unlisted isotope peaks hold (negative
+    signal counts as none).
+    """
+    masses, tied_to = np.asarray(masses, dtype=float), np.asarray(tied_to)
+    signal = np.clip(np.nan_to_num(np.asarray(mean, dtype=float)), 0.0, None)
+    source_masses = np.asarray(list(source_masses), dtype=float)
+
+    def among(mass, others):
+        return bool(len(others)) and bool(np.any(np.abs(np.asarray(others) / mass - 1.0) * 1e6 <= same_ppm))
+
+    main = np.array([among(mass, source_masses) for mass in masses], dtype=bool)
+    related = main | ((tied_to >= 0) & main[np.clip(tied_to, 0, None)])
+    for k in np.flatnonzero(main):
+        try:
+            heavy = [mass for mass, _ in isotope_peaks(formulas[k], isotope_threshold)]
+        except ValueError:
+            heavy = []
+        related |= np.array([among(mass, heavy) for mass in masses], dtype=bool)
+    unit = np.floor(masses + 0.2)
+    foreign, own = {}, {}
+    for k in range(len(masses)):
+        if related[k] and tied_to[k] < 0:
+            foreign[unit[k]] = foreign.get(unit[k], 0.0) + signal[k]
+        elif not related[k]:
+            own[unit[k]] = own.get(unit[k], 0.0) + signal[k]
+    for k in np.flatnonzero(main):
+        for mass, ratio in satellites[k]:
+            place = np.floor(mass + 0.2)
+            foreign[place] = foreign.get(place, 0.0) + ratio * signal[k]
+    share = np.zeros(len(masses))
+    for k in range(len(masses)):
+        there = foreign.get(unit[k], 0.0)
+        share[k] = there / (there + own.get(unit[k], 0.0)) if there > 0 else 0.0
+    return related, share
+
+
 def evaluate(fit, peak_list, min_cps=5.0, min_separation=3.0, exclude_ppm=1.0, isotope_threshold=1e-4, blanked=(),
              source_masses=(), limits=None, leave_one_out=True):
     """Evaluate a `fit.FileFit` made with ``peak_list``; return an `Evaluation`.
@@ -250,11 +312,14 @@ def evaluate(fit, peak_list, min_cps=5.0, min_separation=3.0, exclude_ppm=1.0, i
     no isotope peak of another ion of more than 2 % of their size within that
     distance, and neither a calibration ion nor an ion the mass axis follows (within ``exclude_ppm``). A neighbour that
     is missing from the peak list is not excluded: it shows as a mass error.
+    A peak that is no ion from the ion source but has such ions, or their isotope peaks, holding more
+    than the limit ``source_share`` of its unit mass is not independent either (`source_shares`).
     Unit masses within the m/z ranges ``blanked`` (pairs of low, high) are left out:
     there the instrument suppresses the signal and nothing is to be reproduced.
     ``source_masses`` are the m/z of ions that come from the ion source (reagent ions,
     their clusters, impurities such as O2+ and NO+). Their unit masses are evaluated
-    like all others but summed up in a check of their own: these ions are strong and
+    like all others but summed up in a check of their own, together with the unit masses at which
+    they or their isotope peaks hold more than the limit ``source_share``: these ions are strong and
     may have another peak shape than the ions formed in the reaction chamber, and
     would otherwise decide the number that is meant for the compounds measured.
     ``limits`` replaces limits of the checks (keys as in `LIMITS`); what is not
@@ -276,7 +341,14 @@ def evaluate(fit, peak_list, min_cps=5.0, min_separation=3.0, exclude_ppm=1.0, i
     is_calibrant = np.array([np.any(np.abs(on_axis / mass - 1.0) * 1e6 <= exclude_ppm) for mass in masses])
     independent = (mean >= min_cps) & (fit.separation >= min_separation) & ~is_calibrant & (fit.tied_to < 0)
     tied = [None if main < 0 else (int(main), float(ratio)) for main, ratio in zip(fit.tied_to, fit.tied_ratio)]
-    for parent, satellites in enumerate(peak_list.isotope_peaks(isotope_threshold, tied=tied)):
+    all_satellites = peak_list.isotope_peaks(isotope_threshold, tied=tied)
+    related = share = None
+    if len(list(source_masses)):
+        source_masses = list(source_masses)
+        related, share = source_shares(masses, mean, [peak.formula for peak in peak_list.peaks], all_satellites, fit.tied_to,
+                                       source_masses, isotope_threshold)
+        independent &= related | (share <= limits["source_share"])   # a peak on the tails of those ions tests nothing
+    for parent, satellites in enumerate(all_satellites):
         for mass, ratio in satellites:
             near = np.abs(masses - mass) < min_separation * fwhm
             near[parent] = False
@@ -305,6 +377,9 @@ def evaluate(fit, peak_list, min_cps=5.0, min_separation=3.0, exclude_ppm=1.0, i
     listed = np.array([np.any((masses >= m - 0.2) & (masses < m + DEFAULT_WINDOW[0])) for m in nominal], dtype=bool)
     source_masses = np.asarray(list(source_masses), dtype=float)
     source = np.array([np.any((source_masses >= m - 0.2) & (source_masses < m + DEFAULT_WINDOW[0])) for m in nominal], dtype=bool)
+    if share is not None:  # and the unit masses where those ions or their isotope peaks hold more than the limit
+        much = np.unique(np.floor(masses + 0.2)[share > limits["source_share"]])
+        source |= np.isin(nominal, much)
 
     # Baseline windows: mean signal against baseline; only windows without fitted peaks are a fair test.
     low, high = sums.edges(cal.bin(fit.baseline_masses - np.mean(DEFAULT_WINDOW) + DEFAULT_WINDOW[0]),
@@ -324,7 +399,7 @@ def evaluate(fit, peak_list, min_cps=5.0, min_separation=3.0, exclude_ppm=1.0, i
     result = Evaluation(peaks, nominal[keep], unit_signal[keep] * fit.counts_to_cps, unit_misfit[keep], unit_leftover[keep], listed[keep],
                         fit.baseline_masses, baseline_sum / width * fit.counts_to_cps, excess, expected, clean, change,
                         ratios, [], calibration_leave_one_out(fit) if leave_one_out else None,
-                        source[keep] if len(source_masses) else None, limits)
+                        source[keep] if len(source_masses) else None, limits, related, share)
     result.checks.extend(_checks(fit, result, result.leave_one_out_ppm, limits))
     return result
 
@@ -420,7 +495,7 @@ def _checks(fit, ev, left_out=None, limits=None):
     if have.any():
         share = float(np.sum(ev.unit_misfit[have] * ev.unit_signal[have]) / np.sum(ev.unit_signal[have]))
         limit = limits["misfit"]
-        where = "at unit masses with listed peaks" + (", those of the ions from the ion source apart," if ev.unit_source is not None else "")
+        where = "at unit masses with listed peaks" + (", those of the ions from the ion source and their isotope peaks apart," if ev.unit_source is not None else "")
         add("Peak fit", f"How much of the signal {where} does the fit not reproduce (signal-weighted)?", share,
             f"{share * 100:.1f} %", f"{limit * 100:g} %", share <= limit)
         poor = ev.unit_mass[have & (ev.unit_misfit > 2 * limit)]
@@ -431,7 +506,7 @@ def _checks(fit, ev, left_out=None, limits=None):
     if apart.any():
         share = float(np.sum(ev.unit_misfit[apart] * ev.unit_signal[apart]) / np.sum(ev.unit_signal[apart]))
         places = ", ".join(f"{m:.0f}" for m in ev.unit_mass[apart])
-        add("Peak fit", f"And at the unit masses of the ions from the ion source (m/z {places})?", share,
+        add("Peak fit", f"And at the unit masses of the ions from the ion source and their isotope peaks (m/z {places})?", share,
             f"{share * 100:.1f} % of {np.sum(ev.unit_signal[apart]):.0f} cps", "for information", True)
 
     clean = ev.node_clean & np.isfinite(ev.node_excess)

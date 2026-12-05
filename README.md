@@ -95,6 +95,13 @@ calibration ion that lies out there and is present and strong is therefore follo
 the axis is shifted to pass through it, with the shift falling to zero at the outermost
 calibration ion (`follow_outside` in the settings; the result file names these ions and stores the shift).
 
+The ions from the ion source (reagent ions, their clusters; `source_ions` in the settings) are
+thousands of times stronger than the compounds measured. A compound peak at a unit mass where these
+ions and their isotope peaks hold more than a set share of the signal (`source_share` in `[checks]`,
+5 % as first choice) stands on their tails. It is fitted and reported like any other, but carries the
+remark "beside an ion from the ion source", and it takes no part in the checks that decide whether a
+file is fit for delivery.
+
 ## Layout
 
 | Path | Content |

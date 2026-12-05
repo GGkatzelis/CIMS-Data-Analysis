@@ -57,7 +57,7 @@ def test_with_the_setting_the_source_ions_are_summed_up_apart(folder, tmp_path):
     before = run(folder, "", tmp_path / "before")
     done = run(folder, 'source_ions = ["O2+", "H3O+"]', tmp_path / "with")   # H3O+ is not in the data: no unit mass, no harm
     share, poor, apart = fit_checks(done)
-    assert "those of the ions from the ion source apart" in share.question and share.passed is True
+    assert "those of the ions from the ion source and their isotope peaks apart" in share.question and share.passed is True
     assert float(share.result.rstrip(" %")) < 1.0
     assert "m/z 32)" in apart.question and apart.limit == "for information" and apart.passed is True
     assert float(apart.result.split(" %")[0]) > 10.0

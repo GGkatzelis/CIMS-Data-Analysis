@@ -109,6 +109,7 @@ class Result:
             self.formula_problem = text("peak_formula_problem", [""] * n)  # why the formula cannot exist ("" if it can)
             self.reported = np.array([not problem for problem in self.formula_problem], dtype=bool)
             self.remarks = text("peak_remarks", [""] * n)
+            self.beside_source = (numbers("peak_beside_source") > 0.5) if "peak_beside_source" in names else np.zeros(n, dtype=bool)
             self.alternatives = text("peak_alternatives", [""] * n)  # other library ions the peak could be, as text
             self.library_used = "peak_alternatives" in names
             self.identity = text("peak_identity", [""] * n)          # outcome of the tests of position and isotope ratio

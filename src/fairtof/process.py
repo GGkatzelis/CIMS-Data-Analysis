@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 import warnings
 from datetime import datetime, timezone
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import netCDF4
@@ -219,7 +219,13 @@ def process_file(raw_path, config, output_directory=None, report=None):
         identities = identify(fit, peak_list, evaluation, alternatives, satellites, review["identity_sigmas"],
                               review["isotope_significance"], config.checks["isotope_ratio"], review["wing_fraction"], config.blanked,
                               config.checks["mass_error_ppm"])
-        evaluation.checks.append(isotope_check(identities, config.checks["isotope_ratio"]))
+        beside = evaluation.beside_source
+        if beside.any():  # said at the peak itself, with the other remarks
+            checks = [replace(check, remarks=check.remarks + (f"beside an ion from the ion source ({100 * share:.0f} % of the signal "
+                                                              "at this unit mass is theirs): uncertain",)) if flagged else check
+                      for check, flagged, share in zip(checks, beside, evaluation.source_share)]
+        apart = None if evaluation.source_related is None else evaluation.source_related | beside
+        evaluation.checks.append(isotope_check(identities, config.checks["isotope_ratio"], apart=apart))
         problems = formula_problems(config, peak_list)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)  # a peak outside the recorded mass range has no value at all
