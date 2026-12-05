@@ -1,6 +1,7 @@
 {
  "checks": {
   "At how many of these 13 unit masses is more than 10 % not reproduced?": true,
+  "Can the formula of every peak (15) exist?": true,
   "Do listed isotope peaks (1) have the natural ratio to their main peak?": true,
   "Do peaks whose isotope peak stands free (10) have the isotope signal their formula needs?": false,
   "Do strong, separate peaks have the width the fit assumed?": null,
@@ -556,7 +557,7 @@
   },
   "check_passed": {
    "shape": [
-    15
+    16
    ],
    "values": [
     1.0,
@@ -573,6 +574,7 @@
     1.0,
     1.0,
     0.0,
+    1.0,
     1.0
    ]
   },
@@ -1262,6 +1264,28 @@
     null
    ]
   },
+  "peak_reported": {
+   "shape": [
+    15
+   ],
+   "values": [
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
   "peak_resolution_assumed": {
    "shape": [
     15
@@ -1851,6 +1875,7 @@
    "0.8 to 1.3",
    "all",
    "none below by more than 5 % or 3 uncertainties",
+   "for information",
    "for information"
   ],
   "check_question": [
@@ -1868,6 +1893,7 @@
    "Is the scatter of the time series what counting predicts (peaks above 1 cps, 14)?",
    "Do listed isotope peaks (1) have the natural ratio to their main peak?",
    "Do peaks whose isotope peak stands free (10) have the isotope signal their formula needs?",
+   "Can the formula of every peak (15) exist?",
    "Is the file like the files measured before it on this instrument?"
   ],
   "check_result": [
@@ -1885,6 +1911,7 @@
    "median scatter / uncertainty = 0.83",
    "1 do",
    "1 have the ratio of their formula; 9 too little: NO+ (-98 %), Methanol_33 (-99 %), Acetaldehyde_45 (-100 %), Acetone_59 (-100 %), Benzene_79 (-100 %) and 4 more",
+   "yes",
    "0 earlier files: too few to say (needs 5)"
   ],
   "check_step": [
@@ -1902,6 +1929,7 @@
    "Uncertainty",
    "Isotopes",
    "Isotopes",
+   "Formulas",
    "History"
   ],
   "peak_formula": [
@@ -1920,6 +1948,23 @@
    "C10H17+",
    "C6H4Cl3+",
    "C6H4Cl2[37Cl]+"
+  ],
+  "peak_formula_problem": [
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   ""
   ],
   "peak_identity": [
    "",

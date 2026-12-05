@@ -68,6 +68,8 @@ class Result:
         "resolution_assumed", "share_not_reproduced", "share_left_over", "baseline_share",
         "scatter_over_uncertainty", "position_measured" (nan where the file has none).
     tied_to, remarks : per peak, the main peak it follows ("" if fitted freely) and doubts about it.
+    formula_problem, reported : per peak, why its formula cannot exist as written ("" if nothing speaks
+        against it) and whether its signal is reported under that formula (False where there is a reason).
     checks : list of dicts with "step", "question", "result", "limit", "passed" (True, False or None).
     block_time : start of each block of spectra.
     calibration : array (n_blocks, 3) of p1, p2, p3, or None in files written before these were stored.
@@ -104,6 +106,8 @@ class Result:
             self.names, self.formulas, self.masses = text("peak_name"), text("peak_formula"), numbers("peak_mass")
             n = len(self.names)
             self.tied_to = text("peak_tied_to", [""] * n)
+            self.formula_problem = text("peak_formula_problem", [""] * n)  # why the formula cannot exist ("" if it can)
+            self.reported = np.array([not problem for problem in self.formula_problem], dtype=bool)
             self.remarks = text("peak_remarks", [""] * n)
             self.alternatives = text("peak_alternatives", [""] * n)  # other library ions the peak could be, as text
             self.library_used = "peak_alternatives" in names
@@ -202,7 +206,8 @@ class Result:
             return "not measured" if not np.isfinite(value) else format(value, pattern) + unit
 
         lines = [
-            ("Name", self.names[k]), ("Formula", self.formulas[k] or "none"), ("m/z used in the fit", f"{self.masses[k]:.5f}"),
+            ("Name", self.names[k]), ("Formula", self.formulas[k] or "none"),
+            *([("Not reported", "the formula " + self.formula_problem[k])] if self.formula_problem[k] else []), ("m/z used in the fit", f"{self.masses[k]:.5f}"),
             ("Mean", f"{self.mean_cps[k]:.4g} ions per second"),
             ("Mean counting uncertainty of one spectrum", number(float(np.nanmean(self.sigma[:, k])), ".3g", " ions per second")),
             ("Fitted", f"tied to {self.tied_to[k]} at the natural isotope ratio" if self.tied_to[k] else "freely"),

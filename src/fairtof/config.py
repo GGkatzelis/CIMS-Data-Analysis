@@ -70,6 +70,7 @@ _ALLOWED = {
     "calibration": {"ions", "model", "search_ppm", "coarse_search_ppm", "block", "select", "min_ions", "max_offset_ppm", "use_peak_list"},
     "peak_shape": {"ions", "own", "max_ions_per_extraction"},
     "fit": {"half_window", "isotope_threshold", "tie_listed_isotopes"},
+    "formulas": {"max_attached", "radical_ions", "keep"},
     "output": {"directory", "review", "report", "history"},
     **{section: set(settings) for section, settings in LIMIT_SETTINGS.items()},
 }
@@ -111,6 +112,9 @@ class Config:
     source_ions: tuple = ()
     own_shape_ions: tuple = ()
     max_ions_per_extraction: float = 1.0
+    max_attached: int | None = None
+    radical_ions: bool = True
+    keep_formulas: tuple = ()
     extend_min_gain: float = 0.01
     extend_wing_ratio: float = 300.0
     extend_wing_reach: float = 6.0
@@ -307,6 +311,13 @@ def load_config(path):
     max_ions_per_extraction = get("peak_shape", "max_ions_per_extraction", 1.0)
     if isinstance(max_ions_per_extraction, bool) or not isinstance(max_ions_per_extraction, (int, float)) or max_ions_per_extraction <= 0:
         fail("'max_ions_per_extraction' in [peak_shape] must be a number above zero")
+    max_attached = get("formulas", "max_attached")
+    if max_attached is not None and (isinstance(max_attached, bool) or not isinstance(max_attached, int) or max_attached < 0):
+        fail("'max_attached' in [formulas] must be a whole number, 0 or more")
+    radical_ions = get("formulas", "radical_ions", True)
+    if not isinstance(radical_ions, bool):
+        fail("'radical_ions' in [formulas] must be true or false")
+    keep_formulas = ions("formulas", "keep", default=[])
     not_calibrants = [ion for ion in shape_ions if ion not in calibration_ions]
     given_empty = "ions" in data.get("peak_shape", {}) and not shape_ions  # an empty list: leave the setting out instead
     if not_calibrants or given_empty or (not shape_ions and not use_peak_list):
@@ -336,6 +347,7 @@ def load_config(path):
         max_offset_ppm=float(get("calibration", "max_offset_ppm", 5.0)),
         shape_ions_given="ions" in data.get("peak_shape", {}), own_shape_ions=tuple(own_shape_ions),
         max_ions_per_extraction=float(max_ions_per_extraction),
+        max_attached=max_attached, radical_ions=radical_ions, keep_formulas=keep_formulas,
         half_window=float(get("fit", "half_window", 4.0)), isotope_threshold=float(get("fit", "isotope_threshold", 1e-4)),
         tie_listed_isotopes=bool(get("fit", "tie_listed_isotopes", True)),
         output_directory=directory, review=bool(get("output", "review", True)),

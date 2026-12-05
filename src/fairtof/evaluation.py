@@ -95,6 +95,27 @@ class Check:
     passed: bool | None  # None: could not be tested
 
 
+def formula_check(names, problems, mean_cps, named=5):
+    """Return the `Check` of the formulas: how many peaks have a formula that cannot exist as written.
+
+    ``problems`` holds, per peak, the reason ("" if nothing speaks against the formula; see
+    `peaklist.formula_problem`) and ``mean_cps`` its mean signal. Such a peak is fitted, so that
+    its neighbours stay right, and marked as not reported. The check is for information: what is
+    marked is left out, so it does not stand against passing on the rest.
+    """
+    question = f"Can the formula of every peak ({len(names)}) exist?"
+    out = [k for k, problem in enumerate(problems) if problem]
+    if not out:
+        return Check("Formulas", question, "yes", "for information", True)
+    signal = np.nan_to_num(np.asarray(mean_cps, dtype=float))
+    out.sort(key=lambda k: -signal[k])
+    total = float(np.sum(np.clip(signal, 0.0, None)))
+    share = float(np.sum(np.clip(signal[out], 0.0, None))) / total if total > 0 else 0.0
+    some = ", ".join(f"{names[k]} ({signal[k]:.3g} cps)" for k in out[:named]) + (f" and {len(out) - named} more" if len(out) > named else "")
+    return Check("Formulas", question, f"{len(out)} cannot and are not reported ({100 * share:.2g} % of the signal): {some}",
+                 "for information", True)
+
+
 NOT_FOR_DELIVERY = "not for delivery"
 
 

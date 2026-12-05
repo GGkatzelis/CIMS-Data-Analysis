@@ -345,6 +345,49 @@ def read_peak_table(path, mode=1, tolerance_ppm=50.0):
     return PeakList(tuple(peaks), tuple(notes), tuple(sorted(unused, key=lambda p: p.mass)))
 
 
+# The most bonds an atom of each element forms in a molecule; `formula_problem` rests on them.
+# Elements not listed (the metals) form bonds in too many ways for such a count.
+MOST_BONDS = {"H": 1, "C": 4, "N": 3, "O": 2, "Si": 4, "P": 5, "S": 6, "F": 1, "Cl": 1, "Br": 1, "I": 1}
+
+
+def formula_problem(formula, max_attached=None, radical_ions=True):
+    """Return why an ion formula cannot exist as written, or "" if nothing speaks against it.
+
+    The test is a count of bonds. Atoms that form one bond (hydrogen and the halogens) need
+    partners: one molecule of the other atoms can hold at most 2 C + N + 2 of them (with 2 more
+    per Si, 3 per P, 4 per S), an ion one more (cation) or one less (anion). Every molecule
+    attached to the ion, such as water or ammonia in a cluster, allows 2 more. At the very most
+    each atom other than carbon and hydrogen is a molecule of its own, with the carbon atoms as
+    one more; a formula with more hydrogen than that cannot exist. H9O4+ (three water molecules
+    on H3O+) passes, H13O4+ does not.
+
+    ``max_attached`` lowers the number of attached molecules allowed to what the instrument can
+    give (None: no limit but the one above). ``radical_ions=False`` also refuses ions with an odd
+    number of electrons, such as O2+ or C6H6+: right where ions form only by attachment of the
+    reagent ion, wrong where charge transfer takes place.
+
+    A formula with an element outside `MOST_BONDS` is not tested and returns "". The test says
+    nothing on whether a formula that can exist is the ion in the spectrum.
+    """
+    totals, _, charge = _composition(formula)
+    if set(totals) - set(MOST_BONDS):
+        return ""
+    single = sum(count for element, count in totals.items() if MOST_BONDS[element] == 1)
+    one_molecule = sum((MOST_BONDS[element] - 2) * count for element, count in totals.items() if MOST_BONDS[element] > 1) + 2 + charge
+    needed = max(0, -(-(single - one_molecule) // 2))  # attached molecules needed to hold all one-bond atoms
+    own = sum(count for element, count in totals.items() if element not in ("C", "H"))  # each can be a molecule of its own
+    room = max(0, own + (1 if "C" in totals else 0) - 1)
+    if needed > room:
+        return (f"cannot exist: {single} atoms with one bond, but the other atoms hold at most {one_molecule + 2 * room}, "
+                f"even with each of them but carbon as a molecule of its own")
+    if max_attached is not None and needed > max_attached:
+        return (f"needs {needed} molecules attached to the ion to hold its {single} atoms with one bond; "
+                f"the settings allow {max_attached}")
+    if not radical_ions and sum(MOST_BONDS[element] * count for element, count in totals.items()) % 2 == 0:
+        return "radical ion (odd number of electrons); the settings allow none"
+    return ""
+
+
 # Elements that `candidate_formulas` can add to C, H, N, O: how many hydrogen atoms each atom adds to
 # the most a formula can hold (its bonds less two), and whether it counts like H or N in the rule
 # that tells closed-shell ions from radicals (an odd number of bonds).

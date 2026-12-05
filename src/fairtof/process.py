@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+import warnings
 from datetime import datetime, timezone
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,7 +14,7 @@ import numpy as np
 import fairtof
 
 from fairtof.diagnostics import peak_checks, unexplained_signal
-from fairtof.evaluation import delivery_status, evaluate
+from fairtof.evaluation import delivery_status, evaluate, formula_check
 from fairtof.export import write_evaluation, write_peak_checks, write_result, write_unexplained
 from fairtof.fit import fit_file
 from fairtof.identity import identify, isotope_check
@@ -21,7 +22,7 @@ from fairtof.history import compare, history_path, log_run, read_history, summar
 from fairtof.io import TofDaqFile
 from fairtof.library import read_library
 from fairtof.masscal import coarse_calibration, select_calibrants
-from fairtof.peaklist import PeakList, ion_mass, read_peak_table
+from fairtof.peaklist import PeakList, formula_problem, ion_mass, read_peak_table
 
 
 @dataclass(frozen=True)
@@ -51,6 +52,28 @@ def load_peak_list(config):
         notes = tuple(f"{p.name} not fitted: m/z {p.mass:.3f} lies in a blanked mass range" for p in hidden)
         table = PeakList(tuple(p for p in table.peaks if p not in hidden), table.notes + notes, table.unused)
     return table.with_ions(list(config.extra_ions) + list(config.calibration_ions))
+
+
+def formula_problems(config, peak_list):
+    """Return, per peak, why its formula cannot exist as written ("" if nothing speaks against it).
+
+    The test is `peaklist.formula_problem` with the limits of [formulas] in the settings. A peak
+    without a readable formula has no formula to report and is named as such. Ions named in the
+    settings (extra ions, calibration ions, ions from the ion source and 'keep' in [formulas]) are
+    not tested: whoever wrote them there vouches for them.
+    """
+    named = list(config.extra_ions) + list(config.calibration_ions) + list(config.source_ions) + list(config.keep_formulas)
+    vouched = np.array([ion_mass(ion) for ion in named])
+    problems = []
+    for peak in peak_list.peaks:
+        try:
+            if abs(ion_mass(peak.formula) / peak.mass - 1.0) < 1e-6 and np.any(np.isclose(vouched, peak.mass, rtol=1e-7)):
+                problems.append("")
+            else:
+                problems.append(formula_problem(peak.formula, config.max_attached, config.radical_ions))
+        except ValueError:
+            problems.append("no formula that can be read")
+    return problems
 
 
 def tied_peaks(config, peak_list):
@@ -179,12 +202,16 @@ def process_file(raw_path, config, output_directory=None, report=None):
                               review["isotope_significance"], config.checks["isotope_ratio"], review["wing_fraction"], config.blanked,
                               config.checks["mass_error_ppm"])
         evaluation.checks.append(isotope_check(identities, config.checks["isotope_ratio"]))
+        problems = formula_problems(config, peak_list)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)  # a peak outside the recorded mass range has no value at all
+            evaluation.checks.append(formula_check(peak_list.names, problems, np.nanmean(fit.cps, axis=0)))
         if config.history:  # compare with the files measured before on this instrument, then add this one
             numbers, start = summary(fit, evaluation, calibration_ions), str(fit.time[0])[:19]
             record = history_path(target.parent, config.instrument)
             evaluation.checks.extend(compare(numbers, start, read_history(record), Path(raw_path).name, config.changed))
         write_result(target, raw, fit, peak_list, config, checks, calibration_ions, selection, names, evaluation, unexplained,
-                     alternatives, identities)
+                     alternatives, identities, problems)
         if config.history:
             update_history(record, Path(raw_path).name, start, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                            f"fairtof {fairtof.__version__}", numbers)

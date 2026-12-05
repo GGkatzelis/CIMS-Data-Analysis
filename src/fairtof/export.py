@@ -53,13 +53,14 @@ def _safe_name(name, taken):
 
 
 def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ions=None, selection=None, candidates=None,
-                 evaluation=None, unexplained=None, alternatives=None, identities=None):
+                 evaluation=None, unexplained=None, alternatives=None, identities=None, formula_problems=None):
     """Write the NetCDF result file for one raw file and return its path.
 
     ``alternatives`` are, for each peak, the other ions of the ion library that it
     could be as well (`library.Library.alternatives`), if a library was looked up,
     and ``identities`` what the tests of position and isotope ratio say about each
-    peak (`identity.identify`).
+    peak (`identity.identify`). ``formula_problems`` says, per peak, why its formula
+    cannot exist as written ("" if nothing speaks against it; `process.formula_problems`).
 
     ``raw`` is the open raw file, ``fit`` the result of `fit.fit_file`, ``peak_list``
     the fitted `peaklist.PeakList`, ``config`` the `config.Config` of the run and
@@ -130,6 +131,14 @@ def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ion
         _text_variable(data, "peak_name", "peak", peak_list.names, "name of the peak")
         _text_variable(data, "peak_formula", "peak", [p.formula for p in peak_list.peaks], "ion formula")
         variable("peak_mass", ("peak",), peak_list.masses, "Th", "m/z used for the fit")
+        if formula_problems is not None:
+            _text_variable(data, "peak_formula_problem", "peak", list(formula_problems),
+                           "why the formula of the peak cannot exist as written; empty if nothing speaks against it")
+            variable("peak_reported", ("peak",), [0.0 if problem else 1.0 for problem in formula_problems], "1",
+                     "1 if the signal of the peak is reported under its formula, 0 if not",
+                     comment="A peak whose formula cannot exist (see peak_formula_problem) is fitted, so that its neighbours stay "
+                             "right, and its signal is real, but it does not belong to the formula it is listed with: "
+                             "leave it out of anything passed on.")
         variable("peak_separation", ("peak",), fit.separation, "1",
                  "distance to the nearest fitted peak in peak widths (FWHM)")
         variable("peak_uncertainty_inflation", ("peak",), fit.inflation, "1",

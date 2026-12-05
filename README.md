@@ -59,6 +59,15 @@ or two units above an ion has the ratio its formula fixes; where that place is f
 This test is one-sided: more signal than the isotopes explain decides nothing (other ions can lie there), less speaks
 against the formula and is reported as a check. Both outcomes are written for each peak into the result file.
 
+Before that, every formula of the peak list is asked a simpler question: can this ion exist as written
+(`formula_problem` in `src/fairtof/peaklist.py`)? Hydrogen and halogen atoms form one bond and need partners; a formula
+with more of them than its other atoms can hold, even as a cluster in which each atom but carbon is a molecule of its
+own, cannot exist (H13O4+, C10H34NO3+). The section `[formulas]` of the settings narrows this to what the instrument can
+give: the largest number of molecules attached in a cluster, and whether radical ions occur. A peak that fails is still
+fitted, so that its neighbours stay right, but it is marked in the result file (`peak_reported` 0, with the reason in
+`peak_formula_problem`) and named in the checks: its signal is real, the formula it is listed with is not. Formulas with
+metals are not tested, and ions named in the settings are taken as vouched for.
+
 Every result file states in the attribute `delivery` whether a check is outside its limit ("not for delivery: ...").
 Nothing is held back by it. Who answers for the data (section `[metadata]` of the settings: principal investigator,
 contact, institution, station, project, licence of the data) is written into every result file under the attribute

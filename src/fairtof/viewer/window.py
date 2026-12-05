@@ -24,7 +24,7 @@ PAGES = ["Overview", "Mass calibration", "Baseline and peak shape", "Unit masses
 # the page that shows what a check of this processing step is about
 PAGE_OF_STEP = {"Mass calibration": "Mass calibration", "Mass assignment": "Ions", "Peak shape": "Baseline and peak shape",
                 "Baseline": "Baseline and peak shape", "Peak list": "Unit masses", "Peak fit": "Unit masses",
-                "Uncertainty": "Ions", "Isotopes": "Ions", "History": "Overview"}
+                "Uncertainty": "Ions", "Isotopes": "Ions", "Formulas": "Ions", "History": "Overview"}
 MAX_COLUMN_WIDTH = 520
 STATUS = {True: ("within the limit", "#0aac23"), False: ("look at this", "#d9480f"), None: ("could not be tested", "#666666")}
 

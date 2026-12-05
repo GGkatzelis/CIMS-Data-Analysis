@@ -170,3 +170,50 @@ def test_the_limit_of_ions_per_extraction_must_be_a_number_above_zero(folder, va
     (folder / "bad.toml").write_text(SETTINGS.format(line="") + f"[peak_shape]\nmax_ions_per_extraction = {value}\n", encoding="utf-8")
     with pytest.raises(ValueError, match="max_ions_per_extraction"):
         load_config(folder / "bad.toml")
+
+
+# ── Formulas that cannot exist ([formulas]) ────────────────────────────────────────
+
+def test_a_formula_the_settings_refuse_is_fitted_as_before_and_marked_as_not_reported(folder, tmp_path):
+    plain = Result.open(run(folder, "", tmp_path / "plain").result)
+    done = run(folder, "[formulas]\nradical_ions = false", tmp_path / "strict")
+    strict = Result.open(done.result)
+    k = strict.names.index("Oxygen_32")
+    assert np.array_equal(strict.cps, plain.cps, equal_nan=True)              # the fit does not know of the test
+    assert plain.reported.all() and not any(plain.formula_problem)
+    assert list(np.flatnonzero(~strict.reported)) == [k]
+    assert strict.formula_problem[k] == "radical ion (odd number of electrons); the settings allow none"
+    assert ("Not reported", "the formula " + strict.formula_problem[k]) in strict.describe("Oxygen_32")
+    check = [c for c in done.checks if c.step == "Formulas"][0]
+    assert check.passed is True and check.result.startswith("1 cannot and are not reported") and "Oxygen_32" in check.result
+    assert [c for c in run(folder, "", tmp_path / "again").checks if c.step == "Formulas"][0].result == "yes"
+    with netCDF4.Dataset(done.result) as data:
+        assert data["peak_reported"][:].sum() == len(strict.names) - 1
+
+
+@pytest.mark.parametrize("line", ['[formulas]\nradical_ions = false\nkeep = ["O2+"]', 'source_ions = ["O2+"]\n[formulas]\nradical_ions = false'])
+def test_an_ion_named_in_the_settings_is_vouched_for(folder, tmp_path, line):
+    assert Result.open(run(folder, line, tmp_path).result).reported.all()
+
+
+def test_a_result_file_written_before_the_test_existed_reports_every_peak(folder, tmp_path):
+    done = run(folder, "", tmp_path)
+    with netCDF4.Dataset(done.result, "a") as data:
+        data.renameVariable("peak_formula_problem", "old_a")
+        data.renameVariable("peak_reported", "old_b")
+    assert Result.open(done.result).reported.all()
+
+
+@pytest.mark.parametrize("line, word", [("max_attached = -1", "max_attached"), ("max_attached = 1.5", "max_attached"),
+                                        ("max_attached = true", "max_attached"), ('radical_ions = "no"', "radical_ions"),
+                                        ('keep = ["Xx+"]', "keep"), ("keep = 3", "keep")])
+def test_the_settings_of_the_formula_test_are_checked(folder, line, word):
+    (folder / "bad.toml").write_text(SETTINGS.format(line="") + f"[formulas]\n{line}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=word):
+        load_config(folder / "bad.toml")
+
+
+def test_the_limit_on_attached_molecules_reaches_the_run(folder):
+    (folder / "limit.toml").write_text(SETTINGS.format(line="") + "[formulas]\nmax_attached = 2\n", encoding="utf-8")
+    config = load_config(folder / "limit.toml")
+    assert config.max_attached == 2 and config.radical_ions is True and config.keep_formulas == ()

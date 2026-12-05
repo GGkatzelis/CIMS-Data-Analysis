@@ -90,6 +90,22 @@ max_ions_per_extraction = 1.0
 # Without this line the calibration ions used in the file are taken.
 ions = ["H3[18O]+", "H5[18O]O+", "C2H5O2+", "C6H4Cl3+", "C6H4Cl2[37Cl]+", "C6H4Cl[37Cl]2+"]
 
+[formulas]
+# Every formula of the peak list is tested: can the ion exist as written? The test counts bonds: hydrogen
+# and halogen atoms need partners, and a formula with more of them than its other atoms can hold, even
+# as a cluster with each atom but carbon in a molecule of its own, cannot exist (H13O4+, C10H34NO3+).
+# Such a peak is still fitted, so that its neighbours stay right, but it is marked as not reported in
+# the result file and named in the checks. The two limits below narrow the test to what the instrument
+# can give. Ions named in this file (extra ions, calibration ions, ions from the ion source) are not tested.
+# Radical ions (odd number of electrons, e.g. O2+, C6H6+) form by charge transfer. Set to false where
+# ions form only by attachment of the reagent ion.
+radical_ions = true
+# Largest number of molecules (water, ammonia, ...) attached to an ion in a cluster. Without this line
+# only what cannot exist at all is refused. H7O3+ has two water molecules attached to H3O+.
+# max_attached = 2
+# Ions of the peak list that are reported whatever the test says.
+# keep = ["O4+"]
+
 [fit]
 half_window = 4.0             # each peak is fitted over this many peak widths either side
 isotope_threshold = 1e-4      # isotope peaks down to this fraction of their main peak
