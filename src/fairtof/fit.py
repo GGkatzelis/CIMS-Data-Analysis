@@ -260,6 +260,10 @@ class FileFit:
     calibrant_bins : where each calibration ion was located in each block, array
         (n_blocks, n_calibrants); nan where it was not found.
     calibration_model : "sqrt" or "power".
+    followed : (m/z, expected distance from the axis in ppm) of the ions outside the range of the
+        calibration ions through which the mass axis passes (`masscal.follow`), or None.
+    calibration_nodes, calibration_shifts : that local shift of the mass axis of each block
+        (`masscal.Calibration`), arrays (n_blocks, n_nodes), or None.
     """
 
     time: np.ndarray
@@ -285,11 +289,14 @@ class FileFit:
     calibration_parameters: np.ndarray = None
     calibrant_bins: np.ndarray = None
     calibration_model: str = ""
+    followed: np.ndarray = None
+    calibration_nodes: np.ndarray = None
+    calibration_shifts: np.ndarray = None
 
 
 def refine_shared_shape(raw, masses, calibrant_masses, peak_shape, isotope_peaks=None, block=10, model="power", search_ppm=300.0,
                         half_window=4.0, reject_ppm=None, n_blocks=12, rounds=5, min_separation=2.0, min_ions=1000.0,
-                        min_profiles=20, settled=0.002):
+                        min_profiles=20, settled=0.002, followed=None):
     """Correct the one shape that all ordinary peaks share by what the fit leaves over around separate peaks.
 
     The shared shape is first a median over the profiles of many peaks
@@ -314,7 +321,7 @@ def refine_shared_shape(raw, masses, calibrant_masses, peak_shape, isotope_peaks
     for start in starts:
         spectra = raw.spectra(start, min(start + block, raw.n_spectra)).astype(float)
         mean = spectra.mean(axis=0)
-        calibration = calibrate_spectrum(mean, calibrant_masses, first_guess, model, search_ppm, reject_ppm).calibration
+        calibration = calibrate_spectrum(mean, calibrant_masses, first_guess, model, search_ppm, reject_ppm, followed).calibration
         prepared.append((mean, calibration, measure_baseline(mean, calibration, ions_per_unit=ions_per_unit(raw, len(spectra))).spectrum(raw.n_samples),
                          len(spectra)))
     bins = np.arange(raw.n_samples, dtype=float)
@@ -346,7 +353,7 @@ def refine_shared_shape(raw, masses, calibrant_masses, peak_shape, isotope_peaks
 
 def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=None, block=10, model="power",
              search_ppm=300.0, half_window=4.0, peak_shape=None, tied=None, reject_ppm=None, own_shape_masses=(), pooled_shape=False,
-             own_shape_lend=None):
+             own_shape_lend=None, followed=None, width_masses=()):
     """Turn a raw file into ions per second for every peak at ``masses``.
 
     The file is processed in blocks of ``block`` spectra. For each block the mean
@@ -366,6 +373,9 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
     ``pooled_shape`` gives the other peaks one shape (see `peakshape.measure_peak_shape`).
     ``own_shape_lend`` says, for ions of ``own_shape_masses``, from which ratio to the ion on an
     isotope peak takes the ion's shape (`peakshape.PeakShapeModel`); an ion not named lends it to all.
+    ``followed`` holds (m/z, expected distance from the axis in ppm) of ions outside the mass range of
+    the calibration ions through which the mass axis is made to pass (`masscal.follow`). The resolution
+    measured on the ions of ``width_masses`` carries the resolution on out there (`peakshape.measure_peak_shape`).
     """
     all_masses = np.asarray(masses, dtype=float)
     tied = list(tied) if tied is not None else [None] * len(all_masses)
@@ -379,18 +389,24 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
     if peak_shape is None:
         located = calibrant_masses if shape_masses is None else np.union1d(calibrant_masses, shape_masses)
         located = np.union1d(located, np.asarray(own_shape_masses, dtype=float))
+        follow_masses = np.zeros(0) if followed is None or not len(followed) else np.atleast_2d(np.asarray(followed, dtype=float))[:, 0]
+        if len(follow_masses):  # located like the others, but neither calibration ions nor shape ions
+            located = np.union1d(np.union1d(located, follow_masses), np.asarray(width_masses, dtype=float))
+            shape_masses = calibrant_masses if shape_masses is None else shape_masses
         if shape_masses is not None and len(own_shape_masses):
             shape_masses = np.union1d(shape_masses, np.asarray(own_shape_masses, dtype=float))
         peak_shape = measure_peak_shape(raw, located, shape_masses, block, model, search_ppm, own_masses=own_shape_masses,
-                                        pooled=pooled_shape, calibrant_masses=calibrant_masses if len(own_shape_masses) else None,
-                                        lend_from=own_shape_lend)
+                                        pooled=pooled_shape, calibrant_masses=calibrant_masses if len(own_shape_masses) or len(follow_masses) else None,
+                                        lend_from=own_shape_lend, followed=followed, width_masses=width_masses)
         if pooled_shape:
             peak_shape = refine_shared_shape(raw, masses, calibrant_masses, peak_shape, isotope_peaks, block, model, search_ppm,
-                                             half_window, reject_ppm)
+                                             half_window, reject_ppm, followed=followed)
     first_guess = Calibration(*raw.instrument_calibration())
     cps = np.full((raw.n_spectra, len(masses)), np.nan)
     sigma = np.full_like(cps, np.nan)
     separation, inflation, residual, starts, nodes, parameters, located_bins = [], [], [], [], [], [], []
+    followed = np.atleast_2d(np.asarray(followed, dtype=float)) if followed is not None and len(followed) else None
+    axis_nodes, axis_shifts = [], []
     total, total_baseline, total_model = (np.zeros(raw.n_samples) for _ in range(3))
     bins = np.arange(raw.n_samples, dtype=float)
     reference = reference_masses = node_masses = None
@@ -398,7 +414,9 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
         stop = min(start + block, raw.n_spectra)
         spectra = raw.spectra(start, stop).astype(float)
         mean = spectra.mean(axis=0)
-        calibrated = calibrate_spectrum(mean, calibrant_masses, first_guess, model, search_ppm, reject_ppm)
+        calibrated = calibrate_spectrum(mean, calibrant_masses, first_guess, model, search_ppm, reject_ppm, followed)
+        axis_nodes.append(calibrated.calibration.nodes)
+        axis_shifts.append(calibrated.calibration.shifts)
         nodes_here = measure_baseline(mean, calibrated.calibration, ions_per_unit=ions_per_unit(raw, stop - start))
         baseline = nodes_here.spectrum(raw.n_samples)
         fitter = PeakFitter(masses, calibrated.calibration, peak_shape.model, raw.n_samples, half_window, isotope_peaks)
@@ -441,4 +459,5 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
                    peak_shape, np.array(residual), total / n, total_baseline / n, total_model / n,
                    reference, raw.counts_to_cps, raw.units_per_ion, calibrant_masses, np.array(starts),
                    np.asarray(node_masses), np.array(nodes), tied_to, tied_ratio,
-                   np.array(parameters), np.array(located_bins), model)
+                   np.array(parameters), np.array(located_bins), model, followed,
+                   np.array(axis_nodes) if followed is not None else None, np.array(axis_shifts) if followed is not None else None)

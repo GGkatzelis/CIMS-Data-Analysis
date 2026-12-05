@@ -134,6 +134,9 @@ class Result:
             self.block_time = _time(block)
             self.calibration = (np.column_stack([numbers(f"calibration_p{k}") for k in (1, 2, 3)])
                                 if "calibration_p1" in names else None)
+            self._nodes = (numbers("calibration_node_bin"), numbers("calibration_node_shift")) if "calibration_node_bin" in names else None
+            self.followed_masses = numbers("followed_ion_mass") if "followed_ion_mass" in names else None
+            self.followed_offsets = numbers("followed_ion_offset") if "followed_ion_offset" in names else None
             self.calibration_ions = text("calibration_ion_formula")
             self.calibration_ion_masses = numbers("calibration_ion_mass")
             self.calibration_residual = numbers("calibration_residual")
@@ -167,7 +170,9 @@ class Result:
             self._average = None
             if "average_spectrum" in names:
                 self._average = tuple(_numbers(data[f"average_{key}"]) for key in ("spectrum", "baseline", "fit"))
-                self._axis = Calibration(*(float(self.attributes[f"average_p{k}"]) for k in (1, 2, 3)))
+                self._axis = Calibration(*(float(self.attributes[f"average_p{k}"]) for k in (1, 2, 3)),
+                                         *(tuple(np.atleast_1d(self.attributes[key]).tolist()) for key in ("average_node_bin", "average_node_shift")
+                                           if "average_node_bin" in self.attributes))
                 self._to_cps = float(self.attributes["counts_to_cps"])
             self.instrument = {}
             if "instrument" in data.groups:
@@ -302,4 +307,5 @@ class Result:
         """Return the `masscal.Calibration` of one block of spectra."""
         if self.calibration is None:
             raise ValueError(f"{self.path.name} does not hold the mass axis of its blocks; process the raw file again")
-        return Calibration(*self.calibration[block])
+        local = () if self._nodes is None else (tuple(self._nodes[0][block].tolist()), tuple(self._nodes[1][block].tolist()))
+        return Calibration(*self.calibration[block], *local)

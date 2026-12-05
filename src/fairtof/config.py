@@ -67,7 +67,7 @@ _ALLOWED = {
     "metadata": set(METADATA_SETTINGS),
     "instrument": {"name", "reagent_ion", "blanked", "changed", "source_ions"},
     "peak_table": {"path", "mode", "extra_ions", "suggest_elements", "library"},
-    "calibration": {"ions", "model", "search_ppm", "coarse_search_ppm", "block", "select", "min_ions", "max_offset_ppm", "use_peak_list"},
+    "calibration": {"ions", "model", "search_ppm", "coarse_search_ppm", "block", "select", "min_ions", "max_offset_ppm", "use_peak_list", "follow_outside"},
     "peak_shape": {"ions", "own", "max_ions_per_extraction"},
     "fit": {"half_window", "isotope_threshold", "tie_listed_isotopes"},
     "formulas": {"max_attached", "radical_ions", "keep"},
@@ -96,6 +96,7 @@ class Config:
     use_peak_list: bool
     min_ions: float
     max_offset_ppm: float
+    follow_outside: bool
     shape_ions: tuple
     shape_ions_given: bool
     half_window: float
@@ -345,6 +346,7 @@ def load_config(path):
         coarse_search_ppm=float(get("calibration", "coarse_search_ppm", 0.0)), block=block, shape_ions=shape_ions,
         select_calibrants=select, use_peak_list=use_peak_list, min_ions=float(get("calibration", "min_ions", 5000.0)),
         max_offset_ppm=float(get("calibration", "max_offset_ppm", 5.0)),
+        follow_outside=bool(get("calibration", "follow_outside", True)),
         shape_ions_given="ions" in data.get("peak_shape", {}), own_shape_ions=tuple(own_shape_ions),
         max_ions_per_extraction=float(max_ions_per_extraction),
         max_attached=max_attached, radical_ions=radical_ions, keep_formulas=keep_formulas,

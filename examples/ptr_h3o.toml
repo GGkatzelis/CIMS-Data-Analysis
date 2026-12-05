@@ -65,6 +65,14 @@ select = true                 # false: use all ions listed, without testing
 use_peak_list = true          # also offer the peaks of the peak list (needs select = true)
 min_ions = 5000               # ions per block a calibration ion must have
 max_offset_ppm = 5            # how far a calibration ion may lie from the mass axis of the others
+# Below the lightest and above the heaviest ion that is used, the mass axis is carried on untested; the
+# lightest ions were seen 10 to 80 ppm beside it, each by its own amount. An ion named under "ions" that
+# lies out there, does not qualify, but is present and strong, is therefore followed in every block of
+# spectra: the axis is shifted to pass through it, the shift falling to zero at the outermost ion used. Nothing changes in
+# between the ions used. The peak is as untested out there as the position: such an ion keeps the peak
+# shape measured on itself, and its width is used for the peaks around it (unless it is wide for being
+# very strong, see [peak_shape]). Name only ions that are the main peak at their place.
+follow_outside = true
 model = "power"               # bin = p1 * (m/z)^p3 + p2; "sqrt" fixes p3 at 0.5
 search_ppm = 300              # how far the recorder's own calibration may be off
 # If the recorder's calibration is further off than a few peak widths (seen at 200 to 1300 ppm on an

@@ -11,6 +11,12 @@ each calibrant is reproduced, including when it is left out of the fit
 (`leave_one_out_ppm`). `calibrate_file` repeats this on blocks of spectra to follow
 drift during a file.
 
+Outside the mass range of the calibration ions a model is carried on untested, and
+the lightest ions may lie tens of ppm beside it. Ions there that are strong
+can be followed one by one: the axis is shifted to pass through each of
+them, with the shift interpolated in between and falling to zero at the outermost
+calibration ion (`follow`). Inside the range of the calibration ions nothing changes.
+
 Choose calibrants that are isolated and not saturated: a saturated peak (e.g. O2+ on
 the Juelich PTR-ToF) is located 20 ppm too low and must not be used.
 
@@ -43,17 +49,28 @@ def mass_to_bin(mass, p1, p2, p3=0.5):
 
 @dataclass(frozen=True)
 class Calibration:
-    """Parameters of bin = p1 * (m/z)**p3 + p2."""
+    """Parameters of bin = p1 * (m/z)**p3 + p2, and optionally a local shift on top of it.
+
+    ``nodes`` are bins of that model (rising) and ``shifts`` what is added there, in bins;
+    in between the shift is interpolated, beyond the first and last node it stays as it is
+    there (see `follow`).
+    """
 
     p1: float
     p2: float
     p3: float = 0.5
+    nodes: tuple = ()
+    shifts: tuple = ()
 
     def mass(self, bins):
+        if len(self.nodes):
+            bins = np.asarray(bins, dtype=float)
+            bins = bins - np.interp(bins, np.add(self.nodes, self.shifts), self.shifts)
         return bin_to_mass(bins, self.p1, self.p2, self.p3)
 
     def bin(self, mass):
-        return mass_to_bin(mass, self.p1, self.p2, self.p3)
+        smooth = mass_to_bin(mass, self.p1, self.p2, self.p3)
+        return smooth + np.interp(smooth, self.nodes, self.shifts) if len(self.nodes) else smooth
 
 
 def peak_position(spectrum, guess_bin, search_bins):
@@ -152,7 +169,34 @@ class CalibrationResult:
     residual_ppm: np.ndarray
 
 
-def calibrate_spectrum(spectrum, masses, first_guess, model="power", search_ppm=300.0, reject_ppm=None):
+def follow(calibration, spectrum, followed, low, high, search_ppm=300.0):
+    """Shift the mass axis to pass through ions outside the mass range ``low`` to ``high`` of the calibration ions.
+
+    ``followed`` holds (m/z, expected distance from the axis in ppm) of each such ion, as found
+    over the whole file (`select_calibrants`). Each is located in ``spectrum`` within
+    ``search_ppm`` of the expected place: the distance was seen to drift by some 10 ppm
+    within an hour, so every block has its own. Where no peak is found the expected place
+    is taken. The shift is zero at ``low`` and ``high`` and so in between. Returns the `Calibration` with these nodes.
+    """
+    followed = np.atleast_2d(np.asarray(followed, dtype=float))
+    order = np.argsort(followed[:, 0])
+    masses, expected = followed[order, 0], followed[order, 1]
+    if np.any((masses >= low) & (masses <= high)):
+        raise ValueError("an ion can be followed only outside the mass range of the calibration ions")
+    smooth = calibration.bin(masses)
+    reach = calibration.bin(masses * (1.0 + search_ppm * 1e-6)) - smooth
+    shifts = calibration.bin(masses * (1.0 + expected * 1e-6)) - smooth
+    for k in range(len(masses)):
+        position = peak_position(spectrum, smooth[k] + shifts[k], reach[k])[0]
+        if np.isfinite(position):
+            shifts[k] = position - smooth[k]
+    below = masses < low
+    nodes = np.concatenate([smooth[below], calibration.bin(np.array([low, high])), smooth[~below]])
+    shifts = np.concatenate([shifts[below], [0.0, 0.0], shifts[~below]])
+    return Calibration(calibration.p1, calibration.p2, calibration.p3, tuple(nodes.tolist()), tuple(shifts.tolist()))
+
+
+def calibrate_spectrum(spectrum, masses, first_guess, model="power", search_ppm=300.0, reject_ppm=None, followed=None):
     """Locate the calibrants in one spectrum and fit the calibration.
 
     ``first_guess`` is a `Calibration` that is right to within ``search_ppm``, e.g.
@@ -161,6 +205,8 @@ def calibrate_spectrum(spectrum, masses, first_guess, model="power", search_ppm=
     the fit repeated, as long as that residual exceeds ``reject_ppm`` and one more
     calibrant remains than the model has parameters. This guards against an ion
     that is missing in this spectrum, where noise or a neighbour is located instead.
+    ``followed`` names ions outside the mass range of ``masses`` through which the axis
+    is made to pass (see `follow`).
     """
     masses = np.asarray(masses, dtype=float)
     guess = first_guess.bin(masses)
@@ -174,6 +220,8 @@ def calibrate_spectrum(spectrum, masses, first_guess, model="power", search_ppm=
         residual[found] = residuals_ppm(calibration, bins[found], masses[found])
         worst = int(np.nanargmax(np.abs(residual)))
         if reject_ppm is None or abs(residual[worst]) <= reject_ppm or found.sum() <= _N_PARAMETERS[model] + 1:
+            if followed is not None and len(followed):
+                calibration = follow(calibration, spectrum, followed, masses.min(), masses.max(), search_ppm)
             return CalibrationResult(calibration, bins, fwhm, residual)
         found[worst] = False
 
@@ -209,6 +257,8 @@ class CalibrantSelection:
     resolution : median m / FWHM of the peak.
     offset_ppm, offset_scatter_ppm : median distance of the peak from the mass axis
         defined by the ions that are used, and its block-to-block scatter.
+    followed : True for the candidates that are not used but through which the mass axis
+        is made to pass (see `follow`); None if none was asked for.
     """
 
     masses: np.ndarray
@@ -220,6 +270,7 @@ class CalibrantSelection:
     resolution: np.ndarray
     offset_ppm: np.ndarray
     offset_scatter_ppm: np.ndarray
+    followed: np.ndarray = None
 
 
 def _robust_calibration(bins, masses, model):
@@ -319,7 +370,7 @@ def _clean_resolution(masses, resolution, passed):
 
 
 def select_calibrants(raw, masses, block=10, model="power", search_ppm=300.0, n_blocks=12, min_found=0.9,
-                      min_ions=5000.0, width_range=(0.85, 1.2), max_offset_ppm=5.0, max_scatter_ppm=5.0):
+                      min_ions=5000.0, width_range=(0.85, 1.2), max_offset_ppm=5.0, max_scatter_ppm=5.0, follow=None):
     """Test candidate calibration ions on a raw file and say which qualify.
 
     ``n_blocks`` blocks of ``block`` spectra, spread over the file, are averaged and
@@ -339,6 +390,14 @@ def select_calibrants(raw, masses, block=10, model="power", search_ppm=300.0, n_
     until the set no longer changes. It cannot judge the lightest and the heaviest
     ion well: a mass axis always passes close to its end points. Raises ValueError
     if too few candidates qualify for the calibration model.
+
+    ``follow`` marks candidates (True) through which the mass axis may be made to pass if
+    they do not qualify and lie outside the mass range of those that do: there the model is
+    carried on untested, and the lightest ions were seen 10 to 80 ppm beside it, each by
+    its own amount, which drifts during a file. Such an ion is followed if it is present
+    and strong (the first two tests); neither its width nor the scatter of its position is
+    tested, the lightest ions being wider than the others and their drift being what is to
+    be followed. Mark only ions that are the main peak at their place.
     """
     masses = np.asarray(masses, dtype=float)
     n, needed = len(masses), _N_PARAMETERS[model] + 1
@@ -411,4 +470,13 @@ def select_calibrants(raw, masses, block=10, model="power", search_ppm=300.0, n_
             remark[k] = f"{middle[k]:+.0f} ppm from the mass axis of the other ions"
         else:
             remark[k] = f"position unsteady: scatter {scatter[k]:.0f} ppm"
-    return CalibrantSelection(masses, used, passed, tuple(remark), found, typical_ions, resolution, middle, scatter)
+    followed = None
+    if follow is not None:
+        with np.errstate(invalid="ignore"):
+            followed = (np.asarray(follow, dtype=bool) & ~used & (found >= min_found) & (typical_ions >= min_ions)
+                        & np.isfinite(middle)
+                        & ((masses < masses[used].min()) | (masses > masses[used].max())))
+        for k in np.flatnonzero(followed):
+            remark[k] = (f"{middle[k]:+.0f} ppm from the mass axis of the ions used and outside their mass range: "
+                         "the mass axis follows this ion")
+    return CalibrantSelection(masses, used, passed, tuple(remark), found, typical_ions, resolution, middle, scatter, followed)

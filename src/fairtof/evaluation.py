@@ -248,7 +248,7 @@ def evaluate(fit, peak_list, min_cps=5.0, min_separation=3.0, exclude_ppm=1.0, i
     Position and width are measured for "independent" peaks: file average of at
     least ``min_cps``, at least ``min_separation`` FWHM from the nearest listed peak,
     no isotope peak of another ion of more than 2 % of their size within that
-    distance, and not a calibration ion (within ``exclude_ppm``). A neighbour that
+    distance, and neither a calibration ion nor an ion the mass axis follows (within ``exclude_ppm``). A neighbour that
     is missing from the peak list is not excluded: it shows as a mass error.
     Unit masses within the m/z ranges ``blanked`` (pairs of low, high) are left out:
     there the instrument suppresses the signal and nothing is to be reproduced.
@@ -272,7 +272,8 @@ def evaluate(fit, peak_list, min_cps=5.0, min_separation=3.0, exclude_ppm=1.0, i
 
     signal, misfit, leftover, under = sums.quality(cal.bin(masses - 1.5 * fwhm), cal.bin(masses + 1.5 * fwhm))
     noise = _noise_ratio(fit.cps, fit.sigma)
-    is_calibrant = np.array([np.any(np.abs(fit.calibrant_masses / mass - 1.0) * 1e6 <= exclude_ppm) for mass in masses])
+    on_axis = fit.calibrant_masses if fit.followed is None else np.concatenate([fit.calibrant_masses, fit.followed[:, 0]])
+    is_calibrant = np.array([np.any(np.abs(on_axis / mass - 1.0) * 1e6 <= exclude_ppm) for mass in masses])
     independent = (mean >= min_cps) & (fit.separation >= min_separation) & ~is_calibrant & (fit.tied_to < 0)
     tied = [None if main < 0 else (int(main), float(ratio)) for main, ratio in zip(fit.tied_to, fit.tied_ratio)]
     for parent, satellites in enumerate(peak_list.isotope_peaks(isotope_threshold, tied=tied)):
@@ -372,6 +373,10 @@ def _checks(fit, ev, left_out=None, limits=None):
         "where the mass axis is carried on untested?", int(below.sum() + above.sum()),
         f"{int(below.sum())} below and {int(above.sum())} above, of {len(fit.masses)} peaks; they hold {share:.1f} % of the fitted signal",
         "for information", True)
+    if fit.followed is not None:
+        ions = ", ".join(f"m/z {mass:.3f} ({offset:+.0f} ppm)" for mass, offset in fit.followed)
+        add("Mass calibration", "Outside that range, through which strong ions is the mass axis made to pass "
+            "(with their median distance from the axis of the calibration ions)?", len(fit.followed), ions, "for information", True)
     if left_out is not None:
         inner = np.abs(left_out[:, np.argsort(fit.calibrant_masses)[1:-1]])  # without the two ions at the ends
         p95 = np.nanpercentile(inner, 95) if np.any(np.isfinite(inner)) else np.nan

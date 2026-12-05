@@ -216,7 +216,8 @@ def local_trial(raw_file, trial_settings, base, state, units, library=None):
         fit = fit_file(raw, part.masses, base.calibration_ion_masses, isotope_peaks=part.isotope_peaks(config.isotope_threshold, tied=tied),
                        tied=tied, block=config.block, model=config.calibration_model, search_ppm=config.search_ppm,
                        half_window=config.half_window, peak_shape=_Shape(base.shape),
-                       reject_ppm=3.0 * config.max_offset_ppm if config.select_calibrants else None)
+                       reject_ppm=3.0 * config.max_offset_ppm if config.select_calibrants else None,
+                       followed=None if base.followed_masses is None else np.column_stack([base.followed_masses, base.followed_offsets]))
     checks = peak_checks(fit, part.names, review["detection"], review["max_inflation"], review["follow_correlation"],
                          review["follow_distance"])
     quality = evaluate(fit, part, isotope_threshold=config.isotope_threshold, blanked=config.blanked, leave_one_out=False)

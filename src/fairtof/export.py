@@ -197,6 +197,18 @@ def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ion
             variable("calibration_ion_mass", ("calibration_ion",), fit.calibrant_masses, "Th", "m/z of the calibration ions used")
             variable("calibration_ion_bin", ("block", "calibration_ion"), fit.calibrant_bins, "1",
                      "bin at which each calibration ion was located in each block")
+        if fit.followed is not None:
+            data.createDimension("followed_ion", len(fit.followed))
+            data.createDimension("axis_node", fit.calibration_nodes.shape[1])
+            variable("followed_ion_mass", ("followed_ion",), fit.followed[:, 0], "Th",
+                     "m/z of the ions outside the mass range of the calibration ions through which the mass axis passes")
+            variable("followed_ion_offset", ("followed_ion",), fit.followed[:, 1], "ppm",
+                     "distance of each of these ions from the mass axis of the calibration ions, median over the file")
+            variable("calibration_node_bin", ("block", "axis_node"), fit.calibration_nodes, "1",
+                     "bins of the mass axis bin = p1 * (m/z)^p3 + p2 at which it is shifted to pass through these ions")
+            variable("calibration_node_shift", ("block", "axis_node"), fit.calibration_shifts, "1",
+                     "shift in bins added at these nodes; interpolated between them, zero at the outermost calibration ions, "
+                     "unchanged beyond the first and last node")
         data.createDimension("baseline_node", len(fit.baseline_masses))
         variable("baseline_mass", ("baseline_node",), fit.baseline_masses, "Th", "m/z at which the baseline is given")
         variable("baseline", ("block", "baseline_node"), fit.baseline_nodes / fit.units_per_ion, "1",
@@ -211,8 +223,12 @@ def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ion
             item[:] = values / fit.units_per_ion
             item.units, item.long_name = "1", f"file average of the {text}, in ions per bin and spectrum"
             item.comment = ("Each block was shifted onto the bin axis of the first block before averaging. "
-                            "m/z of a bin: ((bin - average_p2) / average_p1)^(1 / average_p3); times counts_to_cps gives ions per second.")
+                            "m/z of a bin: ((bin - average_p2) / average_p1)^(1 / average_p3); times counts_to_cps gives ions per second. "
+                            "If average_node_bin is given, first take from the bin the shift interpolated between "
+                            "average_node_bin + average_node_shift.")
         data.average_p1, data.average_p2, data.average_p3 = (float(v) for v in (fit.calibration.p1, fit.calibration.p2, fit.calibration.p3))
+        if len(fit.calibration.nodes):
+            data.average_node_bin, data.average_node_shift = np.array(fit.calibration.nodes), np.array(fit.calibration.shifts)
         if evaluation is not None:
             columns = [("peak_mass_error", "mass_error_ppm", "ppm", "measured position minus listed m/z (strong, separate peaks that were not calibration ions)"),
                        ("peak_resolution_measured", "resolution", "1", "measured m/z divided by peak width (same peaks)"),

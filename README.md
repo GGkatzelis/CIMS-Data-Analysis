@@ -89,6 +89,12 @@ candidates in the settings, mass calibration and baseline per block of spectra, 
 shape and resolution from chosen ions, then a least-squares fit of all listed peaks (isotope
 peaks tied to their main peaks) for every spectrum.
 
+The mass axis is tested only between the lightest and the heaviest calibration ion that qualifies
+in a file. Outside that range the lightest ions can lie tens of ppm beside it. An ion named as
+calibration ion that lies out there and is present and strong is therefore followed: in every block
+the axis is shifted to pass through it, with the shift falling to zero at the outermost
+calibration ion (`follow_outside` in the settings; the result file names these ions and stores the shift).
+
 ## Layout
 
 | Path | Content |

@@ -143,10 +143,15 @@ def process_file(raw_path, config, output_directory=None, report=None):
     listed = len(config.calibration_ions)  # the first candidates are those named in the settings
     shape_masses = np.array([ion_mass(ion) for ion in config.shape_ions])
     with open_raw(raw_path, config) as raw:
-        calibration_ions, selection, reject_ppm, own_shape, pooled, lend = tuple(names), None, None, (), False, {}
+        calibration_ions, selection, reject_ppm, own_shape, pooled, lend, followed, widths = tuple(names), None, None, (), False, {}, None, ()
         if config.select_calibrants:
+            # Ions named in the settings that do not qualify and lie outside the mass range of those that do
+            # are followed by the mass axis one by one, if they are present and strong (`masscal.follow`).
             selection = select_calibrants(raw, masses, config.block, config.calibration_model, config.search_ppm,
-                                          min_ions=config.min_ions, max_offset_ppm=config.max_offset_ppm)
+                                          min_ions=config.min_ions, max_offset_ppm=config.max_offset_ppm,
+                                          follow=np.arange(len(masses)) < listed if config.follow_outside else None)
+            if selection.followed is not None and selection.followed.any():
+                followed = np.column_stack([masses[selection.followed], selection.offset_ppm[selection.followed]])
             reject_ppm = 3.0 * config.max_offset_ppm  # for single blocks in which a chosen ion is missing
             calibration_ions = tuple(name for name, used in zip(names, selection.used) if used)
             if config.shape_ions_given:
@@ -169,6 +174,13 @@ def process_file(raw_path, config, output_directory=None, report=None):
                 # An isotope peak of such an ion that is itself below the limit is a peak like any other.
                 lend = {float(m): config.max_ions_per_extraction / float(r) for m, r in zip(masses[strong], rate[strong])}
                 is_apart |= strong
+            if followed is not None:
+                # Outside the mass range of the ions used the peak is as untested as the mass axis (seen: resolution
+                # 4900 at m/z 18 and 19 where the line through the others gives 7700, and another shape). A followed
+                # ion keeps the shape measured on itself; unless it is wide for being strong or was named to stand
+                # apart, its width is also that of the peaks around it.
+                widths = masses[selection.followed & ~is_apart]
+                is_apart |= selection.followed
             own_shape = masses[is_apart & (selection.found >= 0.9) & (selection.ions >= config.min_ions)]
             others = np.array([m for m in shape_masses if not np.any(np.isclose(masses[is_apart], m, rtol=1e-7))])
             if len(others) == 0 and len(own_shape):
@@ -186,7 +198,7 @@ def process_file(raw_path, config, output_directory=None, report=None):
             isotope_peaks=satellites, tied=tied,
             block=config.block, model=config.calibration_model, search_ppm=config.search_ppm,
             half_window=config.half_window, reject_ppm=reject_ppm, own_shape_masses=own_shape, pooled_shape=pooled,
-            own_shape_lend=lend)
+            own_shape_lend=lend, followed=followed, width_masses=widths)
         review = config.review_limits
         checks = peak_checks(fit, peak_list.names, review["detection"], review["max_inflation"], review["follow_correlation"],
                              review["follow_distance"])
