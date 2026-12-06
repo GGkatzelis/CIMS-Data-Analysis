@@ -57,7 +57,9 @@ without a close neighbour is known far better than its width, so an ion that lie
 three uncertainties is ruled out as the main ion, and the largest share it can still hold is given. The isotope peak one
 or two units above an ion has the ratio its formula fixes; where that place is free of listed peaks the ratio is measured.
 This test is one-sided: more signal than the isotopes explain decides nothing (other ions can lie there), less speaks
-against the formula and is reported as a check. Both outcomes are written for each peak into the result file.
+against the formula and is reported as a check. Under the flank of a larger peak the ratio is known only as well as
+the fit reproduces flanks, which is measured in each file beside the fitted peaks; an isotope peak too small beside
+that is not measured, and the result file says so. Both outcomes are written for each peak into the result file.
 
 Before that, every formula of the peak list is asked a simpler question: can this ion exist as written
 (`formula_problem` in `src/fairtof/peaklist.py`)? Hydrogen and halogen atoms form one bond and need partners; a formula
