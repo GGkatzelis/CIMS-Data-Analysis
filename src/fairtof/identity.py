@@ -290,7 +290,9 @@ def identify(fit, peak_list, evaluation, alternatives=None, satellites=None, n_s
     isotope peak. Other peaks fitted under that place are reproduced only as well
     as the fit reproduces flanks in this file (`flank_misfit`): that share of their
     signal there adds to the uncertainty of the ratio, and an isotope peak too small
-    beside it is not measured.
+    beside it is not measured. Nor is a ratio taken as too small where all signal above
+    the baseline at the place of the isotope peak would be enough for the formula: an
+    isotope peak cannot be larger than that, and only then is it missing for certain.
     """
     masses = np.asarray(fit.masses, dtype=float)
     with np.errstate(invalid="ignore"):
@@ -385,6 +387,13 @@ def identify(fit, peak_list, evaluation, alternatives=None, satellites=None, n_s
                 if natural * mean[k] < min_significance * own_sigma:
                     note = note or (f"its isotope peak lies under larger peaks, which the fit reproduces to {100 * misfit:.1g} % "
                                     "at their flanks: too small beside that")
+                    continue
+                # Less left over than the formula needs speaks against it only if all signal above the baseline at the place
+                # falls short as well: otherwise the peaks fitted around it took what is there.
+                short = natural - max(ratio_limit * natural, n_sigma * own_sigma / mean[k])
+                if fitted + extra / mean[k] < short <= left_over.all_at(place) * fit.counts_to_cps / mean[k]:
+                    note = note or ("the fit leaves too little at its isotope peak, but the signal there is enough for it: "
+                                    "the peaks fitted around it took it")
                     continue
                 strength = natural * mean[k] / own_sigma
                 if best is None or strength > best[0]:

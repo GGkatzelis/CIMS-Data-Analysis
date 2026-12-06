@@ -7,6 +7,7 @@ import pytest
 import fairtof.identity as identity
 import fairtof.process as process
 from fairtof.config import load_config
+from fairtof.diagnostics import LeftOver
 from fairtof.identity import flank_misfit, identify
 from fairtof.peaklist import ion_mass
 
@@ -115,3 +116,53 @@ def test_a_small_misfit_of_the_flanks_widens_the_uncertainty_of_the_ratio(given,
     under = (wider.isotope_sigma**2 - exact.isotope_sigma**2) ** 0.5 / 0.002   # the signal of the neighbour under the isotope peak, per signal of toluene
     assert 0.05 < under < 0.3
     assert free.isotope_sigma == pytest.approx(alone.isotope_sigma, rel=1e-3)
+
+
+def test_all_signal_above_the_baseline_at_a_place_is_the_most_a_peak_there_can_be(given):
+    fit = given["args"][0]
+    everything = LeftOver(fit)
+    mean = np.nanmean(fit.cps, axis=0)
+    k = int(np.argmin(np.abs(np.asarray(fit.masses) - ion_mass("C4H9O+"))))
+    assert everything.all_at(ion_mass("C4H9O+")) * fit.counts_to_cps == pytest.approx(mean[k], rel=0.02)   # a peak alone: all of it
+    assert abs(everything.all_at(ion_mass("C4H9O+") + 0.5)) * fit.counts_to_cps < 0.002 * mean[k]          # nothing between the peaks
+    assert everything.all_at(1e6) is None                                                                  # outside the recorded range
+
+
+def test_too_little_left_over_is_not_held_against_a_formula_while_the_signal_at_the_place_is_enough(given, monkeypatch):
+    fit = given["args"][0]
+    taken = 0.5 * 7 * C13 * float(np.nanmean(fit.cps, axis=0)[list(fit.masses).index(ion_mass("C7H9+"))]) / fit.counts_to_cps
+
+    class Overfitted(LeftOver):
+        """As if the peaks fitted around the isotope peak of toluene had taken half of it."""
+
+        def at(self, mass):
+            probe = super().at(mass)
+            return probe if probe is None or abs(mass - HEAVY) > 1e-3 else (probe[0], probe[1] - taken) + probe[2:]
+
+    monkeypatch.setattr(identity, "LeftOver", Overfitted)
+    toluene, butanone = named(given, "Toluene_93", 60.0), named(given, "Butanone_73", 60.0)
+    assert toluene.isotope_step == 0 and toluene.listed.isotope == ""
+    assert toluene.isotope_note == ("the fit leaves too little at its isotope peak, but the signal there is enough for it: "
+                                    "the peaks fitted around it took it")
+    assert butanone.isotope_step == 1 and butanone.listed.isotope == "fits"
+
+
+def test_an_isotope_peak_that_is_not_in_the_spectrum_still_speaks_against_the_formula(given, monkeypatch):
+    fit = given["args"][0]
+    place = ion_mass("[13C]C3H9O+")
+    k = int(np.argmin(np.abs(np.asarray(fit.masses) - ion_mass("C4H9O+"))))
+    gone = 4 * C13 * float(np.nanmean(fit.cps, axis=0)[k]) / fit.counts_to_cps
+
+    class Missing(LeftOver):
+        """As if the spectrum held nothing at the isotope peak of butanone."""
+
+        def at(self, mass):
+            probe = super().at(mass)
+            return probe if probe is None or abs(mass - place) > 1e-3 else (probe[0], probe[1] - gone) + probe[2:]
+
+        def all_at(self, mass):
+            return super().all_at(mass) - (gone if abs(mass - place) < 1e-3 else 0.0)
+
+    monkeypatch.setattr(identity, "LeftOver", Missing)
+    butanone = named(given, "Butanone_73", 60.0)
+    assert butanone.isotope_step == 1 and butanone.listed.isotope == "does not fit" and abs(butanone.isotope_ratio) < 0.003

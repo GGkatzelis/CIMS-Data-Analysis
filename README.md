@@ -59,7 +59,9 @@ or two units above an ion has the ratio its formula fixes; where that place is f
 This test is one-sided: more signal than the isotopes explain decides nothing (other ions can lie there), less speaks
 against the formula and is reported as a check. Under the flank of a larger peak the ratio is known only as well as
 the fit reproduces flanks, which is measured in each file beside the fitted peaks; an isotope peak too small beside
-that is not measured, and the result file says so. Both outcomes are written for each peak into the result file.
+that is not measured, and the result file says so. A ratio also counts as too small only if all signal above the
+baseline at the place of the isotope peak falls short of what the formula needs: where it would be enough, the peaks
+fitted around it took it, and nothing is said against the formula. Both outcomes are written for each peak into the result file.
 
 Before that, every formula of the peak list is asked a simpler question: can this ion exist as written
 (`formula_problem` in `src/fairtof/peaklist.py`)? Hydrogen and halogen atoms form one bond and need partners; a formula

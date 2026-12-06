@@ -57,6 +57,20 @@ class LeftOver:
         self.variance = np.clip(fit.mean_model + fit.mean_baseline, 0.0, None) * fit.units_per_ion / len(fit.time)
         self.fitted = np.concatenate(([0.0], np.cumsum(fit.mean_model)))
 
+    def all_at(self, mass):
+        """Size of a peak at ``mass`` in all signal above the baseline, fitted or not: the most a peak there can be. None outside the range."""
+        fit = self.fit
+        model_shape, cal = fit.peak_shape.model, fit.calibration
+        width = mass / float(model_shape.resolution(mass))
+        position = float(cal.bin(mass))
+        fwhm = float(cal.bin(mass + width / 2.0) - cal.bin(mass - width / 2.0))
+        first, last = int(position - 3.0 * fwhm), int(position + 3.0 * fwhm) + 2
+        if first < 0 or last > len(self.residual):
+            return None
+        shape = model_shape.shape(round(mass))
+        unit = shape((np.arange(first, last) - position) / fwhm) / (fwhm * shape.area_per_height)
+        return float((self.residual + fit.mean_model)[first:last] @ unit / (unit @ unit))
+
     def at(self, mass):
         """Size of a peak at ``mass`` in the residual: (mass, area, sigma, fitted signal nearby, width, own sigma) or None.
 
