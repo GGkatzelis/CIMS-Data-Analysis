@@ -115,7 +115,7 @@ def _mutate(source: str, index: int) -> tuple[str, int, str]:
 
 def _copy_repo() -> Path:
     work = Path(tempfile.mkdtemp(prefix="fairtof_mut_"))
-    for name in ("src", "tests", "examples"):
+    for name in ("src", "tests", "examples", "scripts"):  # scripts: one test starts the viewer script
         shutil.copytree(REPO / name, work / name,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "mutation", "*.egg-info"))
     shutil.copy(REPO / "pyproject.toml", work / "pyproject.toml")

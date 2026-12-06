@@ -41,6 +41,11 @@ def test_a_listed_isotope_peak_that_is_tied_is_counted_once_and_no_source_ion_me
     assert not related.any() and not share.any()
     related, _ = source_shares(masses, mean, ["no formula", "", ""], [[], [], []], np.full(3, -1), [ion_mass(SOURCE)])
     assert list(related) == [True, False, False]                        # a source ion without a readable formula has no isotope peaks to look for
+    related, share = source_shares(masses, mean, ["no formula", "", ""], [[], [], []], np.array([-1, 0, -1]), [ion_mass(SOURCE)])
+    assert list(related) == [True, True, False]                         # yet a peak tied to it is one of its own
+    assert share[2] == 0.0                                              # and a tied peak is not counted by itself
+    _, share = source_shares(masses[:1], [0.5], [SOURCE], [[]], np.array([-1]), [ion_mass(SOURCE)])
+    assert share[0] == 1.0                                              # however weak, alone at its unit mass it holds all of it
 
 
 STRONG = ["H3[18O]+", "C2H5O+", "C3H7O+", "C7H9+", "C6H4Cl3+", "C6H4Cl2[37Cl]+"]
