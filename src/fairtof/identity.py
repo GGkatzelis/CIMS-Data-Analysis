@@ -193,6 +193,26 @@ def axis_uncertainty_ppm(evaluation, fit):
     return max(float(np.percentile(values, 68.0)), 1.0) if len(values) else 1.0
 
 
+def flank_misfit(fit, left_over, masses, mean, free, distance=1.5, min_places=5):
+    """How well the fit reproduces the flanks of its peaks: 68 % of the places beside them are left over by less than this share.
+
+    The left-over is taken ``distance`` peak widths below and above each freely fitted
+    peak and divided by the fitted signal there (within 1.5 peak widths). Only places
+    with so much signal that counting plays no part (below a tenth of a percent) are
+    used. 0.0 if there are fewer than ``min_places``: then nothing is known beyond the
+    counting.
+    """
+    resolution = fit.peak_shape.model.resolution
+    shares = []
+    for k in np.flatnonzero(free):
+        width = masses[k] / float(resolution(masses[k]))
+        for side in (-distance, distance):
+            probe = left_over.at(masses[k] + side * width)
+            if probe is not None and probe[3] > 0 and probe[2] < 1e-3 * probe[3]:
+                shares.append(abs(probe[1]) / probe[3])
+    return float(np.percentile(shares, 68.0)) if len(shares) >= min_places else 0.0
+
+
 def fitted_position(fit, masses, mean, k, free, reach=3.0, span=1.0, steps=41, placed=None):
     """Fit the position of peak ``k`` beside its neighbours; return (offset, uncertainty) in ppm, or None if it cannot be said.
 
@@ -265,6 +285,12 @@ def identify(fit, peak_list, evaluation, alternatives=None, satellites=None, n_s
     ratio (`peaklist.PeakList.isotope_peaks`, as given to the fit). ``mass_error_ppm`` is
     the mass error accepted for any peak (the limit of the check of mass assignment):
     a position within it fits, however small its uncertainty.
+
+    The isotope ratio is measured from what the fit left over at the place of the
+    isotope peak. Other peaks fitted under that place are reproduced only as well
+    as the fit reproduces flanks in this file (`flank_misfit`): that share of their
+    signal there adds to the uncertainty of the ratio, and an isotope peak too small
+    beside it is not measured.
     """
     masses = np.asarray(fit.masses, dtype=float)
     with np.errstate(invalid="ignore"):
@@ -275,6 +301,7 @@ def identify(fit, peak_list, evaluation, alternatives=None, satellites=None, n_s
     free = (np.asarray(fit.tied_to) < 0) & (mean > 0)
     is_calibrant = np.array([np.any(np.abs(np.asarray(fit.calibrant_masses) / mass - 1.0) <= 1e-6) for mass in masses])
     ions_per_cps = len(fit.time) / (fit.counts_to_cps * fit.units_per_ion)  # ions counted in the file per ion per second
+    misfit = flank_misfit(fit, left_over, masses, mean, free)
     # The position of each peak that has neighbours, fitted in rounds: each time with the neighbours where the round
     # before found them, so that a neighbour listed at a wrong m/z does not pull the others off.
     quarter = 0.25e6 / np.asarray(resolution(masses), dtype=float)  # in ppm; a position known worse than this is of no use
@@ -351,6 +378,13 @@ def identify(fit, peak_list, evaluation, alternatives=None, satellites=None, n_s
                     continue
                 if natural * mean[k] < min_significance * own_sigma:
                     note = note or "its isotope peak is too small to measure"
+                    continue
+                # The other peaks fitted under the isotope peak are reproduced only as well as flanks are in this file.
+                under = max(probe[3] * fit.counts_to_cps - fitted * mean[k], 0.0)
+                own_sigma = float(np.hypot(own_sigma, misfit * under))
+                if natural * mean[k] < min_significance * own_sigma:
+                    note = note or (f"its isotope peak lies under larger peaks, which the fit reproduces to {100 * misfit:.1g} % "
+                                    "at their flanks: too small beside that")
                     continue
                 strength = natural * mean[k] / own_sigma
                 if best is None or strength > best[0]:
