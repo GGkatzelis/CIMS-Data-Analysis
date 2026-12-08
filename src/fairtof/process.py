@@ -13,7 +13,7 @@ import numpy as np
 
 import fairtof
 
-from fairtof.diagnostics import peak_checks, unexplained_signal
+from fairtof.diagnostics import echo_check, find_echo, peak_checks, unexplained_signal
 from fairtof.evaluation import delivery_status, evaluate, formula_check
 from fairtof.export import write_evaluation, write_peak_checks, write_result, write_unexplained
 from fairtof.fit import fit_file
@@ -211,6 +211,16 @@ def process_file(raw_path, config, output_directory=None, report=None):
                                           library=library, min_significance=review["significance"],
                                           min_fraction=review["min_fraction"], min_wing_fraction=review["wing_fraction"],
                                           tolerance_fwhm=review["formula_tolerance"]) if config.review else None)
+        if unexplained is not None:  # small peaks at one delay in flight time after the strong ones: said where they show
+            echoes = find_echo(fit, unexplained, peak_list.names, review["echo_share"], config.checks["independent_min_cps"], int(review["echo_places"]),
+                               review["follow_correlation"])
+            evaluation.checks.append(echo_check(echoes))
+            after = {round(mass, 6): strong for echo in echoes for strong, mass, _ in echo.places}
+            unexplained = [replace(item, echo_of=after.get(round(item.mass, 6), "")) for item in unexplained]
+            told = {name: (f"at the place of the echo of {strong} ({echo.delay:.0f} bins after it, as after the other strong peaks; "
+                           f"time series correlate {together:.2f}): may be no ion of its own")
+                    for echo in echoes for name, strong, together in echo.listed}
+            checks = [replace(check, remarks=check.remarks + (told[check.name],)) if check.name in told else check for check in checks]
         alternatives = None
         if library is not None:  # what else each peak could be: library ions within one peak width without a peak of their own
             resolution = fit.peak_shape.model.resolution

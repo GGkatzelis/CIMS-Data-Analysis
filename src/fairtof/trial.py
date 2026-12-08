@@ -64,9 +64,12 @@ def proposals(suggestions, reason=""):
     ``suggestions`` is the text of the result file ("switched off in the table:
     A, B; isotope peak of C; CH4NO+ (-46 ppm, library), ..."): entries that are switched
     off become "switch on", formulas become "add". An isotope peak of a fitted
-    ion is no proposal: it is fitted already.
+    ion is no proposal: it is fitted already. Nor is anything proposed for the echo
+    of a strong peak: no ion lies there.
     """
     found = []
+    if any(part.strip().startswith("echo of") for part in suggestions.split(";")):
+        return found
     for part in suggestions.split(";"):
         part = part.strip()
         if part.startswith("switched off in the table:"):

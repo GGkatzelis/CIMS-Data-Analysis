@@ -50,13 +50,14 @@ def test_the_defaults_are_the_numbers_the_functions_have(folder):
     assert (plain.checks["independent_min_cps"], plain.checks["independent_min_separation"]) == (
         evaluate["min_cps"].default, evaluate["min_separation"].default)
     search, review = inspect.signature(diagnostics.unexplained_signal).parameters, inspect.signature(diagnostics.peak_checks).parameters
-    tests = inspect.signature(identity.identify).parameters
+    tests, echo = inspect.signature(identity.identify).parameters, inspect.signature(diagnostics.find_echo).parameters
     assert plain.review_limits == {
         "significance": search["min_significance"].default, "min_fraction": search["min_fraction"].default,
         "wing_fraction": search["min_wing_fraction"].default, "formula_tolerance": search["tolerance_fwhm"].default,
         "detection": review["detection"].default, "max_inflation": review["max_inflation"].default,
         "follow_correlation": review["follow_correlation"].default, "follow_distance": review["follow_fwhm"].default,
-        "identity_sigmas": tests["n_sigma"].default, "isotope_significance": tests["min_significance"].default}
+        "identity_sigmas": tests["n_sigma"].default, "isotope_significance": tests["min_significance"].default,
+        "echo_share": echo["max_share"].default, "echo_places": echo["min_places"].default}
     assert all(meaning and meaning[0].islower() or meaning.startswith(("95", "...")) for section in LIMIT_SETTINGS.values()
                for _, meaning in section.values())
 

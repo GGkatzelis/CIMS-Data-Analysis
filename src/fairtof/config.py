@@ -44,6 +44,8 @@ LIMIT_SETTINGS = {
         "follow_distance": (1.5, "... and the two are closer than this many peak widths"),
         "identity_sigmas": (3.0, "an ion is ruled out as the main ion of a peak if measured position or isotope ratio is this many uncertainties off"),
         "isotope_significance": (5.0, "the isotope ratio of a peak is measured if its isotope peak is expected at this many times its uncertainty"),
+        "echo_share": (0.1, "left-over signal of a strong peak's size (independent_min_cps) can be the echo of a fitted peak before it if it holds at most this share of that peak (0.1: 10 %)"),
+        "echo_places": (4, "... and an echo is told if this many strong peaks have left-over signal at one delay in flight time"),
     },
     "extend": {
         "min_gain": (0.01, "a proposed peak is kept only if the share of its unit mass not reproduced falls by this (0.01: 1 %)"),

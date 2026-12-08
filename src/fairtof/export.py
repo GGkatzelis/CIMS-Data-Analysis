@@ -298,6 +298,7 @@ def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ion
 def suggestion_text(item):
     """Return what a `diagnostics.Unexplained` may be, as the result file says it (read back by `trial.proposals`)."""
     return "; ".join(filter(None, [
+        f"echo of {item.echo_of} (the same delay in flight time as after the other strong peaks)" if item.echo_of else "",
         ", ".join(f"switched off in the table: {name}" for name in item.switched_off),
         ", ".join(f"isotope peak of {name}" for name in item.isotope_of),
         ", ".join(f"{formula} ({ppm:+.0f} ppm{', library' if n < item.known else ''})"
@@ -309,12 +310,12 @@ def write_unexplained(path, report):
     with open(path, "w", newline="", encoding="utf-8") as stream:
         out = csv.writer(stream)
         out.writerow(["mass", "cps", "cps_uncertainty", "nearest_fitted_peak", "distance_fwhm", "switched_off_in_table",
-                      "isotope_peak_of", "candidate_formulas_ppm"])
+                      "isotope_peak_of", "candidate_formulas_ppm", "echo_of"])
         for item in report:
             out.writerow([f"{item.mass:.4f}", f"{item.cps:.4g}", f"{item.sigma:.2g}", item.nearest,
                           f"{item.distance_fwhm:.1f}", ", ".join(item.switched_off), ", ".join(item.isotope_of),
                           ", ".join(f"{formula} ({ppm:+.0f}{', library' if n < item.known else ''})"
-                                    for n, (formula, _, ppm) in enumerate(item.formulas))])
+                                    for n, (formula, _, ppm) in enumerate(item.formulas)), item.echo_of])
     return Path(path)
 
 

@@ -128,6 +128,8 @@ def test_no_candidate_in_the_wing_of_a_much_larger_peak_or_without_a_source(proc
     assert left_for(150.0, 1.0, "C10H14O+ (+3 ppm)").startswith("no row of the table and no ion of the library")
     assert left_for(150.0, 1.0, "").startswith("no row of the table")
     assert left_for(150.0, 1.0, "isotope peak of X_149").startswith("at an isotope peak of a fitted ion")
+    assert left_for(150.0, 1.0, "echo of X_149 (the same delay in flight time as after the other strong peaks); C10H14O+ (+3 ppm, library)").startswith(
+        "the echo of a strong peak")
 
 
 # ── The whole proposal ───────────────────────────────────────────────

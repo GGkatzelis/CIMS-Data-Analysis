@@ -7,6 +7,7 @@
   "Do strong, separate peaks have the width the fit assumed?": null,
   "Do strong, separate peaks sit at the mass of their formula?": null,
   "Do the calibration ions lie on the fitted mass axis?": true,
+  "Does a small peak follow the strong peaks at a fixed delay in flight time (an echo of the detection, no ion)?": null,
   "Does the baseline match the mean signal in peak-free windows (195 windows)?": true,
   "How many fitted peaks lie outside the mass range of the calibration ions (m/z 21 to 183), where the mass axis is carried on untested?": true,
   "How much does the baseline change during the file (5th to 95th percentile)?": true,
@@ -557,7 +558,7 @@
   },
   "check_passed": {
    "shape": [
-    16
+    17
    ],
    "values": [
     1.0,
@@ -573,6 +574,7 @@
     1.0,
     1.0,
     1.0,
+    null,
     0.0,
     1.0,
     1.0
@@ -1874,6 +1876,7 @@
    "for information",
    "0.8 to 1.3",
    "all",
+   "for information",
    "none below by more than 5 % or 3 uncertainties",
    "for information",
    "for information"
@@ -1892,6 +1895,7 @@
    "How much does the baseline change during the file (5th to 95th percentile)?",
    "Is the scatter of the time series what counting predicts (peaks above 1 cps, 14)?",
    "Do listed isotope peaks (1) have the natural ratio to their main peak?",
+   "Does a small peak follow the strong peaks at a fixed delay in flight time (an echo of the detection, no ion)?",
    "Do peaks whose isotope peak stands free (10) have the isotope signal their formula needs?",
    "Can the formula of every peak (15) exist?",
    "Is the file like the files measured before it on this instrument?"
@@ -1910,6 +1914,7 @@
    "median 18 % of its level",
    "median scatter / uncertainty = 0.83",
    "1 do",
+   "none found in the left-over signal",
    "1 have the ratio of their formula; 9 too little: NO+ (-98 %), Methanol_33 (-99 %), Acetaldehyde_45 (-100 %), Acetone_59 (-100 %), Benzene_79 (-100 %) and 4 more",
    "yes",
    "0 earlier files: too few to say (needs 5)"
@@ -1928,6 +1933,7 @@
    "Baseline",
    "Uncertainty",
    "Isotopes",
+   "Echo",
    "Isotopes",
    "Formulas",
    "History"

@@ -266,7 +266,9 @@ def candidates(result, done=(), limits=Limits()):
         offered = trial.proposals(place["suggestions"], f"{cps:.3g} cps unexplained at {mass:.4f}")
         on = [c for c in offered if c.action == "switch on"]
         known = [c for c in offered if c.action == "add" and "library" in c.reason]
-        if in_wing(result, mass, cps, limits):
+        if "echo of" in place["suggestions"]:
+            left.append((mass, cps, "the echo of a strong peak (the same delay in flight time as after the others): no ion"))
+        elif in_wing(result, mass, cps, limits):
             left.append((mass, cps, "in the wing of a much larger peak"))
         elif on or known:
             fresh = [c for c in on + known if (c.action, c.what) not in done]

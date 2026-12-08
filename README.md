@@ -63,6 +63,12 @@ that is not measured, and the result file says so. A ratio also counts as too sm
 baseline at the place of the isotope peak falls short of what the formula needs: where it would be enough, the peaks
 fitted around it took it, and nothing is said against the formula. Both outcomes are written for each peak into the result file.
 
+The detection of an instrument can answer a strong peak with a small second one a fixed time later: an echo. In the
+spectrum it lies the same number of bins after every strong peak, at any mass, which no ion does. Where clear left-over
+signal gathers at one such delay after several strong peaks, the checks say so, the left-over signal is marked as an
+echo and no peak is proposed for it. A listed peak at such a place that also follows the strong peak in time is marked:
+it may be no ion of its own. Nothing is changed in the fit (`echo_share` and `echo_places` in `[review]`).
+
 Before that, every formula of the peak list is asked a simpler question: can this ion exist as written
 (`formula_problem` in `src/fairtof/peaklist.py`)? Hydrogen and halogen atoms form one bond and need partners; a formula
 with more of them than its other atoms can hold, even as a cluster in which each atom but carbon is a molecule of its

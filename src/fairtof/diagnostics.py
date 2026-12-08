@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from fairtof.evaluation import Check
 from fairtof.peaklist import candidate_formulas
 
 
@@ -35,6 +36,7 @@ class Unexplained:
     formulas : candidate ion formulas as (formula, m/z, deviation in ppm): those of the ion library
         first, then formulas made up from the mass, each closest first.
     known : how many of ``formulas``, counted from the first, are ions of the library.
+    echo_of : name of the strong fitted peak whose echo this is ("" if none; see `find_echo`).
     """
 
     mass: float
@@ -46,6 +48,110 @@ class Unexplained:
     isotope_of: tuple
     formulas: tuple
     known: int = 0
+    echo_of: str = ""
+
+
+@dataclass(frozen=True)
+class Echo:
+    """A small peak that follows the strong peaks of a file at a fixed delay in flight time.
+
+    delay : the delay in bins of the spectrum (median over ``places``).
+    places : per place of left-over signal at that delay (name of the strong peak, m/z of
+        the left-over signal, its size as a share of the strong peak), by m/z.
+    listed : per fitted peak that lies at such a place (its name, name of the strong peak,
+        correlation of the two time series), by m/z.
+    """
+
+    delay: float
+    places: tuple
+    listed: tuple
+
+
+def find_echo(fit, unexplained, names, max_share=0.1, min_cps=5.0, min_places=4, min_correlation=0.9, reach=8.0, tolerance=0.25, chance=3.0):
+    """Look for echoes of the strong peaks in the left-over signal; return a tuple of `Echo`, largest group first.
+
+    The detection of an instrument can answer a strong peak with a small second one a
+    fixed time later. In the spectrum that is the same number of bins after every
+    strong peak, at any mass, which no ion does. Here each place of ``unexplained``
+    (from `unexplained_signal`) is paired with the largest fitted peak within ``reach``
+    peak widths of it, if that peak lies before the place and the place holds at most
+    ``max_share`` of it. Only places of at least ``min_cps`` count: small left-over
+    signal is found beside most peaks and gathers at any delay by chance. Each delay at
+    which at least ``min_places`` pairs agree within ``tolerance`` peak widths, and at
+    least ``chance`` times as many as an even spread of the pairs would put there, is
+    an echo.
+
+    A fitted peak is named too if it holds such a share of a strong peak, lies within
+    1.5 peak widths of the echo of that peak (as close as left-over signal is found
+    beside a peak) or at the delay itself, and follows that peak in time (correlation
+    of at least ``min_correlation``): it may be no ion of its own. Nothing is changed
+    in the fit.
+    """
+    masses = np.asarray(fit.masses, dtype=float)
+    with np.errstate(invalid="ignore"):
+        mean = np.nan_to_num(np.nanmean(fit.cps, axis=0))
+    cal, resolution = fit.calibration, fit.peak_shape.model.resolution
+    position = np.asarray(cal.bin(masses), dtype=float)
+    width = masses / np.asarray(resolution(masses), dtype=float)
+    fwhm = np.asarray(cal.bin(masses + width / 2.0), dtype=float) - np.asarray(cal.bin(masses - width / 2.0), dtype=float)
+
+    def strong_before(place, size):
+        """The largest fitted peak within reach of a place (in bins), if it lies before it and the size is such a share of it; else None."""
+        near = np.flatnonzero(np.abs(place - position) <= reach * fwhm)
+        if not len(near):
+            return None
+        j = int(near[np.argmax(mean[near])])
+        return j if position[j] < place and 0.0 < size <= max_share * mean[j] else None
+
+    pairs = []  # (delay in bins, strong peak, place)
+    for n, item in enumerate(unexplained):
+        place = float(cal.bin(item.mass))
+        j = strong_before(place, item.cps) if item.cps >= min_cps else None
+        if j is not None:
+            pairs.append((place - position[j], j, n))
+    free = (np.asarray(fit.tied_to) < 0) & (mean > 0)
+    found, even = [], len(pairs) * 2.0 * tolerance / reach  # pairs within the tolerance of a delay if they were spread evenly
+    while True:
+        groups = [[pair for pair in pairs if abs(pair[0] - centre) <= tolerance * fwhm[strong]] for centre, strong, _ in pairs]
+        best = max(groups, key=len, default=[])
+        if len(best) < max(min_places, chance * even):
+            break
+        pairs = [pair for pair in pairs if pair not in best]
+        delay = float(np.median([d for d, _, _ in best]))
+        places = tuple(sorted(((names[j], float(unexplained[n].mass), float(unexplained[n].cps / mean[j])) for _, j, n in best),
+                              key=lambda place: place[1]))
+        echoes = [(float(cal.bin(unexplained[n].mass)), j) for _, j, n in best]
+        listed = []
+        for k in np.flatnonzero(free):
+            beside = [j for place, j in echoes if abs(place - position[k]) <= 1.5 * fwhm[k] and mean[k] <= max_share * mean[j]]
+            j = beside[0] if beside else strong_before(position[k], mean[k])
+            if j is None or (not beside and abs(position[k] - position[j] - delay) > tolerance * fwhm[k]):
+                continue
+            both = np.isfinite(fit.cps[:, k]) & np.isfinite(fit.cps[:, j])
+            a, b = fit.cps[both, k], fit.cps[both, j]
+            together = float(np.corrcoef(a, b)[0, 1]) if both.sum() > 2 and a.std() > 0 and b.std() > 0 else float("nan")
+            if together >= min_correlation:
+                listed.append((names[k], names[j], together))
+        found.append(Echo(delay, places, tuple(listed)))
+    return tuple(found)
+
+
+def echo_check(echoes):
+    """Return the `evaluation.Check` that tells of echoes (for information; ``echoes`` from `find_echo`)."""
+    question = "Does a small peak follow the strong peaks at a fixed delay in flight time (an echo of the detection, no ion)?"
+    if not echoes:
+        return Check("Echo", question, "none found in the left-over signal", "for information", None)
+    parts = []
+    for echo in echoes:
+        shares = [share for _, _, share in echo.places]
+        parts.append(f"{echo.delay:.0f} bins after {len(echo.places)} strong peaks, {100 * min(shares):.1g} to {100 * max(shares):.1g} % of them "
+                     f"(left over at m/z {', '.join(f'{mass:.3f}' for _, mass, _ in echo.places[:8])}{' and more' if len(echo.places) > 8 else ''})")
+    result = "yes: " + "; ".join(parts)
+    listed = [item for echo in echoes for item in echo.listed]
+    if listed:
+        result += "; listed peaks at such a place that follow the strong peak in time and may be no ions of their own: " + ", ".join(
+            f"{name} (after {strong})" for name, strong, _ in listed[:8]) + (f" and {len(listed) - 8} more" if len(listed) > 8 else "")
+    return Check("Echo", question, result, "for information", None)
 
 
 class LeftOver:
