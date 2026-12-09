@@ -109,6 +109,8 @@ class Result:
             self.formula_problem = text("peak_formula_problem", [""] * n)  # why the formula cannot exist ("" if it can)
             self.reported = np.array([not problem for problem in self.formula_problem], dtype=bool)
             self.remarks = text("peak_remarks", [""] * n)
+            self.not_trusted = (numbers("peak_not_trusted") > 0.5) if "peak_not_trusted" in names else np.zeros(n, dtype=bool)
+            self.source_ion = (numbers("peak_source_ion") > 0.5) if "peak_source_ion" in names else np.zeros(n, dtype=bool)
             self.beside_source = (numbers("peak_beside_source") > 0.5) if "peak_beside_source" in names else np.zeros(n, dtype=bool)
             self.alternatives = text("peak_alternatives", [""] * n)  # other library ions the peak could be, as text
             self.library_used = "peak_alternatives" in names

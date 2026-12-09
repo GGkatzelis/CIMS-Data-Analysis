@@ -163,7 +163,7 @@ def test_the_effect_names_the_unit_masses_concerned_and_what_changed_there(tried
     found = effect(tried["before"], tried["after"])
     assert [row["unit_mass"] for row in found["rows"]] == [73, 121]
     butanone, absent = found["rows"]
-    assert butanone["added"].startswith("Butanone_73 (") and butanone["added"].endswith(" cps)") and butanone["removed"] == ""
+    assert butanone["added"].startswith("Butanone_73 (") and " cps" in butanone["added"] and butanone["added"].endswith(")") and butanone["removed"] == ""
     assert butanone["before"] > 0.9 and butanone["after"] < 0.05 and butanone["signal"] == pytest.approx(50.0, rel=0.1)
     assert absent["removed"].startswith("Absent_121 (") and absent["added"] == ""
     assert butanone["kept"] == "" and absent["kept"] == ""              # no other peak at these unit masses

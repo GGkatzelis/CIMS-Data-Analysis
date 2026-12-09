@@ -155,7 +155,9 @@ class Local:
     def __init__(self, result):
         self._width = result.fwhm
         self.names, self.masses = list(result.names), np.array(result.masses, dtype=float)
-        self.mean_cps, self.remarks = np.array(result.mean_cps, dtype=float), list(result.remarks)
+        # The doubts of the fit decide on a proposed peak (as in a local trial); which ion a peak is, is not judged here.
+        self.mean_cps = np.array(result.mean_cps, dtype=float)
+        self.remarks = [_of_the_fit(remark) for remark in result.remarks]
         self.unexplained = [dict(u) for u in result.unexplained]
         self.unit_mass = {key: np.array(values) for key, values in result.unit_mass.items()}
 
@@ -232,6 +234,11 @@ def local_trial(raw_file, trial_settings, base, state, units, library=None):
     return state.updated(units, part.names, part.masses, mean, ["; ".join(check.remarks) for check in checks],
                          quality.unit_mass, quality.unit_misfit,
                          [dict(mass=u.mass, cps=u.cps, uncertainty=u.sigma, suggestions=suggestion_text(u)) for u in places])
+
+
+def _of_the_fit(remark):
+    """The remarks of a peak without the mark that it is not to be trusted: which ion a peak is, is not judged in a proposal."""
+    return "; ".join(part for part in remark.split("; ") if not part.startswith("not to be trusted"))
 
 
 def units_of(offered):
@@ -326,9 +333,9 @@ def judge(candidate, before, after, min_gain=Limits.min_gain):
     mass, reach = float(after.masses[k]), 1.5 * after.fwhm(float(after.masses[k]))
     worse = [after.names[j] for j in range(len(after.names))
              if j != k and abs(after.masses[j] - mass) < reach and after.names[j] in before.names
-             and after.remarks[j] and not before.remarks[before.index(after.names[j])]]
+             and _of_the_fit(after.remarks[j]) and not _of_the_fit(before.remarks[before.index(after.names[j])])]
     unit_before, unit_after = _unit_share(before, mass), _unit_share(after, mass)
-    kept, reason = verdict(after.remarks[k], worse, unit_before, unit_after, min_gain)
+    kept, reason = verdict(_of_the_fit(after.remarks[k]), worse, unit_before, unit_after, min_gain)
     return Candidate(change, candidate.place, candidate.cps, candidate.others, kept, reason, after.names[k], mass,
                      float(after.mean_cps[k]), unit_before, unit_after)
 

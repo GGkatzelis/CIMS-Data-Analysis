@@ -32,6 +32,7 @@ LIMIT_SETTINGS = {
         "independent_min_cps": (5.0, "a peak is 'strong' for the tests of mass and width from this file average, in ions per second"),
         "independent_min_separation": (3.0, "a peak is 'separate' if the nearest listed peak is this many peak widths away"),
         "source_share": (0.05, "a peak is 'beside an ion from the ion source' if those ions and their isotope peaks hold more than this of the signal at its unit mass (0.05: 5 %)"),
+        "doubtful_share": (0.05, "peaks that position or isotope ratio speak against are marked as not to be trusted; together they may hold this share of the signal of the compounds (0.05: 5 %)"),
     },
     "review": {
         "significance": (6.0, "left-over signal is reported from this many times its counting uncertainty"),
@@ -132,7 +133,7 @@ class Config:
         """The limits of the checks under the names `evaluation.evaluate` knows them by."""
         checks = self.checks
         return {**{key: checks[key] for key in ("calibration_ppm", "mass_error_ppm", "mass_trend_ppm", "resolution_deviation",
-                                               "baseline_excess", "isotope_ratio", "source_share")},
+                                               "baseline_excess", "isotope_ratio", "source_share", "doubtful_share")},
                 "misfit": checks["not_reproduced"], "noise_ratio": (checks["noise_low"], checks["noise_high"])}
 
     @property

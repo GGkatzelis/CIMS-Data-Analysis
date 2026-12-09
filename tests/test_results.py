@@ -56,7 +56,8 @@ def test_one_ion_is_described_in_full(result):
     assert lines["Formula"] == "[13C]C6H9+" and lines["Fitted"] == "tied to Toluene_93 at the natural isotope ratio"
     assert lines["m/z used in the fit"] == "94.07323"
     free = dict(result.describe("Acetone_59"))
-    assert free["Fitted"] == "freely" and free["As calibration ion"] == "used" and free["Remarks"] == "none"
+    assert free["Fitted"] == "freely" and free["As calibration ion"] == "used"
+    assert free["Remarks"].startswith("not to be trusted: its isotope peak holds -")   # the raw file holds no isotope peak of it
     assert free["Mean"].endswith("ions per second") and float(free["Mean"].split()[0]) == pytest.approx(20000 / SPECTRUM_SECONDS, rel=0.02)
     assert float(free["Resolution used in the fit"]) == pytest.approx(2200, rel=0.05)
     assert free["Measured position"] == "not measured"                 # a calibration ion is no independent test of the mass axis

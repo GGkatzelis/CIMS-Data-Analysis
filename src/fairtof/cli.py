@@ -70,6 +70,14 @@ def _view(arguments):
     return view(arguments.result)
 
 
+def _overview(arguments):
+    from fairtof.overview import write_overview
+
+    page = write_overview(arguments.results, arguments.output)
+    print(f"overview written: {page} (and {page.with_suffix('.csv').name})")
+    return 0
+
+
 def _run(arguments):
     from fairtof.viewer import start_run
 
@@ -160,6 +168,13 @@ def main(argv=None):
     extend.add_argument("--settings", help="settings file of the result, if it is not found near it")
     extend.add_argument("--raw", help="raw file of the result, if it is not found near it")
     extend.set_defaults(run=_extend)
+
+    overview = commands.add_parser("overview", help="write one page over many processed files: which are for delivery, which steps "
+                                                      "are outside their limit, which peaks are marked, one row per file")
+    overview.add_argument("results", nargs="+", help="result files (.fairtof.nc) or folders that hold them")
+    overview.add_argument("-o", "--output", default="fairtof_overview.html", help="the page to write (default: fairtof_overview.html "
+                                                                                  "in the current folder); a table of the same name (.csv) is written beside it")
+    overview.set_defaults(run=_overview)
 
     arguments = parser.parse_args(argv)
     try:

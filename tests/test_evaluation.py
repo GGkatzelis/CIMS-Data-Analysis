@@ -88,7 +88,8 @@ def test_checks_name_what_needs_a_look(evaluation):
     by_question = {check.question.split(" (")[0].split("?")[0]: check for check in evaluation.checks}
     assert by_question["Do the calibration ions lie on the fitted mass axis"].passed
     assignment = next(c for c in evaluation.checks if c.step == "Mass assignment" and "formula" in c.question)
-    assert assignment.passed is False and "benzaldehyde (+8" in assignment.result
+    assert "outside and marked as not to be trusted (" in assignment.result and "benzaldehyde (+8" in assignment.result
+    assert assignment.passed is True and assignment.limit == "those outside hold at most 5 % of the signal of the compounds"   # a small peak
     assert next(c for c in evaluation.checks if c.step == "Baseline").passed
     assert next(c for c in evaluation.checks if c.step == "Isotopes").passed
     assert "125" in next(c for c in evaluation.checks if c.step == "Peak list").result

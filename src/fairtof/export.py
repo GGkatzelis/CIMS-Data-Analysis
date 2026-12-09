@@ -167,6 +167,9 @@ def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ion
         if checks is not None:
             _text_variable(data, "peak_remarks", "peak", ["; ".join(c.remarks) for c in checks],
                            "doubts about the peak from the review of this file; empty if none")
+            variable("peak_not_trusted", ("peak",), [float(any(remark.startswith("not to be trusted") for remark in c.remarks)) for c in checks], "1",
+                     "1 if a check of this file speaks against the peak being the ion of its formula (position, isotope ratio, "
+                     "or the echo of a strong peak; the reason is in peak_remarks): the value is given, and not to be trusted")
 
         variable("block_start", ("block",), seconds[blocks], "seconds since 1970-01-01 00:00:00 UTC",
                  f"start of each block of {config.block} spectra used for calibration and baseline")
@@ -258,6 +261,8 @@ def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ion
                 variable("unit_mass_source_ion", ("unit_mass",), evaluation.unit_source.astype(float), "1",
                          "1 if an ion from the ion source (settings: source_ions) lies at this unit mass, or such ions and "
                          "their isotope peaks hold more of its signal than the limit source_share")
+                variable("peak_source_ion", ("peak",), evaluation.source_related.astype(float), "1",
+                         "1 if the peak is an ion from the ion source (settings: source_ions) or one of their isotope peaks")
                 variable("peak_source_share", ("peak",), evaluation.source_share, "1",
                          "share of the fitted signal at the unit mass of the peak that the ions from the ion source and their isotope peaks hold")
                 variable("peak_beside_source", ("peak",), evaluation.beside_source.astype(float), "1",

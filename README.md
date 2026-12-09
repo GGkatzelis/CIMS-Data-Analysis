@@ -15,6 +15,7 @@ fairtof run      settings.toml  raw/*.h5              # a window first: see ever
 fairtof view     results/file.fairtof.nc             # look through a processed file in a window
 fairtof extend   results/file.fairtof.nc             # propose more peaks from the signal left unexplained
 fairtof extend   results/a.fairtof.nc results/b.fairtof.nc   # the same from several files: which peaks are proposed from all
+fairtof overview results -o campaign.html             # one page over all processed files of a folder
 ```
 
 All settings are in one text file; `examples/ptr_h3o.toml` is a commented example. For each
@@ -42,6 +43,13 @@ saved as a settings file first and the run reads that file, so the settings file
 then processes the chosen raw files and opens the result in the viewer. No limit is fixed in the code: all are settings
 (sections `[checks]`, `[review]` and `[extend]`, see `examples/ptr_h3o.toml`).
 
+Every report opens with the same first screen: whether the file is for delivery, what it provides (time, peaks with
+and without a mark, signal of the compounds and of the ions from the ion source), one line for each of eight steps in
+a fixed order, and the peaks marked as not to be trusted with the reason. The details follow below. `fairtof overview`
+puts the same numbers of many files on one page, one row per file with a link to its report, and above the rows how
+many files are for delivery, which steps are outside their limit how often and which peaks are marked in how many
+files; the same is written as a table (`.csv`). Both are read from the result files alone.
+
 `fairtof extend` proposes more peaks for the peak list without a person looking at each of them. Candidates are rows
 of the peak table that are switched off and ions of an ion library (setting `library`) at signal the fit left unexplained;
 each is tried and kept only if the fit is better with it. The peak table is never changed: the proposal is a copy in a
@@ -68,6 +76,13 @@ spectrum it lies the same number of bins after every strong peak, at any mass, w
 signal gathers at one such delay after several strong peaks, the checks say so, the left-over signal is marked as an
 echo and no peak is proposed for it. A listed peak at such a place that also follows the strong peak in time is marked:
 it may be no ion of its own. Nothing is changed in the fit (`echo_share` and `echo_places` in `[review]`).
+
+A peak that one of these tests speaks against is not a reason to hold back a whole file. Its value is written as it
+is, and the peak is marked as not to be trusted, with the reason (`peak_not_trusted` and `peak_remarks` in the result
+file): its position lies off the mass of its formula, its isotope peak holds too little signal, or it sits at the place
+of an echo and follows the strong peak in time. The checks of mass assignment and of isotopes stand as long as the
+marked peaks hold little of the signal of the compounds (`doubtful_share` in `[checks]`, 5 % by default); peaks at the
+place of an echo are not judged by their isotopes.
 
 Before that, every formula of the peak list is asked a simpler question: can this ion exist as written
 (`formula_problem` in `src/fairtof/peaklist.py`)? Hydrogen and halogen atoms form one bond and need partners; a formula
@@ -125,6 +140,7 @@ file is fit for delivery.
 | `src/fairtof/extend.py` | Proposal for a longer peak list: candidates from the table and the ion library, each tried and kept only if the fit is better with it |
 | `src/fairtof/extend_report.py` | Reports of a proposal and of proposals across files (HTML), problems first |
 | `src/fairtof/identity.py` | Which ion a peak is: measured position and isotope ratio against the listed ion and the other library ions at its place |
+| `src/fairtof/overview.py` | What a result file provides, in a fixed form: the first screen of the report and one page over many files |
 | `src/fairtof/library.py` | Library of known ions: the reference in which left-over signal is looked up |
 | `src/fairtof/diagnostics.py` | Review of a fitted file: unexplained signal, doubtful peaks |
 | `src/fairtof/evaluation.py` | Checks of each processing step, computed from the file itself |

@@ -161,7 +161,8 @@ def test_missing_isotope_signal_is_outside_the_limit_and_more_of_it_is_informati
     assert check.passed is False and check.step == "Isotopes" and "Butanone_73 (-" in check.result
     assert "Toluene_93" not in check.result and "more (other signal at the place of the isotope peak" in check.result
     assert done.delivery.startswith("not for delivery") and "Isotopes" in done.delivery
-    assert check.limit == "none below by more than 5 % or 3 uncertainties"
+    assert check.limit == "those below by more than 5 % or 3 uncertainties hold at most 5 % of the signal of the compounds"
+    assert "too little, marked as not to be trusted (" in check.result
 
 
 def test_what_could_not_be_tested_is_said(processed):

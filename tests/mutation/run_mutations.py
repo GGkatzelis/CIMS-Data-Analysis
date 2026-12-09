@@ -56,7 +56,7 @@ TESTS = [
     "tests/test_peakshape.py", "tests/test_evaluation.py", "tests/test_fit.py",
     "tests/test_history.py", "tests/test_results.py", "tests/test_rare_paths.py", "tests/test_trial.py",
     "tests/test_peaklist_formulas.py", "tests/test_identity.py", "tests/test_limit_settings.py", "tests/test_delivery.py",
-    "tests/test_source_ions.py", "tests/test_follow.py", "tests/test_beside_source.py", "tests/test_isotope_flank.py", "tests/test_echo.py",
+    "tests/test_source_ions.py", "tests/test_follow.py", "tests/test_beside_source.py", "tests/test_isotope_flank.py", "tests/test_echo.py", "tests/test_not_trusted.py", "tests/test_overview.py",
 ]
 
 CMP = {ast.Lt: ast.LtE, ast.LtE: ast.Lt, ast.Gt: ast.GtE, ast.GtE: ast.Gt, ast.Eq: ast.NotEq, ast.NotEq: ast.Eq}

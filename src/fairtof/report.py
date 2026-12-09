@@ -299,7 +299,7 @@ th{color:#666;font-weight:600} .n{text-align:right;font-variant-numeric:tabular-
 
 
 def write_report(path, title, fit, peak_list, evaluation, calibration_ions=(), unexplained=None, doubtful=None,
-                 candidates=(), selection=None):
+                 candidates=(), selection=None, landing=""):
     """Write the quality report of one file as HTML; return the path.
 
     ``title`` names the raw file. ``calibration_ions`` are the formulas of the
@@ -307,7 +307,9 @@ def write_report(path, title, fit, peak_list, evaluation, calibration_ions=(), u
     `diagnostics.unexplained_signal`) and ``doubtful`` (from
     `diagnostics.peak_checks`), if given, are summarised too. ``candidates`` and
     ``selection`` (formulas and `masscal.CalibrantSelection`) add the table of ions
-    that were offered as calibration ions and which of them qualified.
+    that were offered as calibration ions and which of them qualified. ``landing``
+    (from `overview.landing_html`) is the first screen: what the file provides, in the
+    form that is the same for every file; with it the table of all checks is folded.
     """
     plt = _pyplot()
     ev = evaluation
@@ -322,11 +324,12 @@ def write_report(path, title, fit, peak_list, evaluation, calibration_ions=(), u
 
     rows = [(c.step, c.question, c.result, c.limit, _status(c.passed, c.limit == "for information")) for c in ev.checks]
     looks = sum(1 for c in ev.checks if c.passed is False)
-    out.append("<section><h2 style='margin-top:4px'>Summary</h2>"
+    checks = "<div class=wrap>" + _table(["Step", "Check", "Result", "Limit", ""], rows) + "</div>"
+    out.append(landing + "<section><h2 style='margin-top:4px'>" + ("All checks" if landing else "Summary") + "</h2>"
                f"<p>{looks} of {len(ev.checks)} checks need a look. All numbers come from this file alone; no reference result "
                "is used. The signal is in ions counted per second, without correction for duty cycle or transmission. "
-               "The limits are first choices.</p><div class=wrap>"
-               + _table(["Step", "Check", "Result", "Limit", ""], rows) + "</div></section>")
+               "The limits are first choices.</p>"
+               + (f"<details><summary>Table: every check of this file</summary>{checks}</details>" if landing else checks) + "</section>")
 
     out.append("<section><h2 style='margin-top:4px'>Mass calibration and mass assignment</h2>"
                "<p>The calibration ions define the mass axis, so their residuals only show that the axis fits them. The "

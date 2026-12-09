@@ -41,6 +41,7 @@ LIMITS = {
     "noise_ratio": (0.8, 1.3),  # median scatter / counting uncertainty
     "isotope_ratio": 0.05,  # deviation of an isotope ratio from natural abundance
     "source_share": 0.05,  # a peak is beside an ion from the ion source if such ions hold more than this of its unit mass
+    "doubtful_share": 0.05,  # peaks that a check speaks against (marked as not to be trusted) hold at most this of the compound signal
 }
 
 
@@ -95,6 +96,18 @@ class Check:
     result: str
     limit: str
     passed: bool | None  # None: could not be tested
+
+
+def compound_signal(ev):
+    """Signal of the peaks of an `Evaluation` apart from the ions from the ion source and the peaks beside them, in ions per second."""
+    apart = ev.beside_source if ev.source_related is None else ev.source_related | ev.beside_source
+    return float(sum(max(p.mean_cps, 0.0) for p, out in zip(ev.peaks, apart) if not out and np.isfinite(p.mean_cps)))
+
+
+def off_their_mass(ev, limit=None):
+    """The peaks of an `Evaluation` whose measured position lies further than ``limit`` ppm from the mass of their formula (a mask)."""
+    limit = LIMITS["mass_error_ppm"] if limit is None else limit
+    return np.array([bool(p.independent and abs(p.mass_error_ppm) > limit) for p in ev.peaks], dtype=bool)
 
 
 def formula_check(names, problems, mean_cps, named=5):
@@ -468,8 +481,13 @@ def _checks(fit, ev, left_out=None, limits=None):
         limit = limits["mass_error_ppm"]
         off = [p for p in free if abs(p.mass_error_ppm) > limit]
         names = ", ".join(f"{p.name} ({p.mass_error_ppm:+.0f} ppm)" for p in off)
+        # A peak off its mass is marked as not to be trusted; the file stands as long as such peaks hold little of the signal.
+        compounds, most = compound_signal(ev), limits["doubtful_share"]
+        share = sum(max(p.mean_cps, 0.0) for p in off) / compounds if compounds > 0 else float(bool(off))
         add("Mass assignment", f"Do strong, separate peaks that were not used for calibration ({len(free)}) sit at the mass of their formula?",
-            len(off), f"{len(free) - len(off)} within {limit:g} ppm" + (f"; outside: {names}" if off else ""), "all", not off)
+            len(off), f"{len(free) - len(off)} within {limit:g} ppm" + (
+                f"; outside and marked as not to be trusted ({100 * share:.2g} % of the signal of the compounds): {names}" if off else ""),
+            f"those outside hold at most {100 * most:g} % of the signal of the compounds", share <= most)
         middle, limit = (np.median(errors) if len(free) >= 5 else np.nan), limits["mass_trend_ppm"]  # too few say little
         add("Mass assignment", "Is the mass axis free of an overall shift (median error of those peaks)?", middle,
             f"{middle:+.1f} ppm", f"within {limit:g} ppm of zero", abs(middle) <= limit)

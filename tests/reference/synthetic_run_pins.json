@@ -21,7 +21,7 @@
  "counts": {
   "calibration_candidates": 14,
   "calibration_ions": 10,
-  "doubtful": 1,
+  "doubtful": 10,
   "peaks": 15,
   "spectra": 15,
   "unexplained": 1
@@ -1222,6 +1222,28 @@
     null
    ]
   },
+  "peak_not_trusted": {
+   "shape": [
+    15
+   ],
+   "values": [
+    0.0,
+    1.0,
+    1.0,
+    0.0,
+    1.0,
+    1.0,
+    1.0,
+    0.0,
+    0.0,
+    1.0,
+    1.0,
+    0.0,
+    1.0,
+    1.0,
+    0.0
+   ]
+  },
   "peak_position_measured": {
    "shape": [
     15
@@ -1877,7 +1899,7 @@
    "0.8 to 1.3",
    "all",
    "for information",
-   "none below by more than 5 % or 3 uncertainties",
+   "those below by more than 5 % or 3 uncertainties hold at most 5 % of the signal of the compounds",
    "for information",
    "for information"
   ],
@@ -1915,7 +1937,7 @@
    "median scatter / uncertainty = 0.83",
    "1 do",
    "none found in the left-over signal",
-   "1 have the ratio of their formula; 9 too little: NO+ (-98 %), Methanol_33 (-99 %), Acetaldehyde_45 (-100 %), Acetone_59 (-100 %), Benzene_79 (-100 %) and 4 more",
+   "1 have the ratio of their formula; 9 too little, marked as not to be trusted (43 % of the signal of the compounds): NO+ (-98 %), Methanol_33 (-99 %), Acetaldehyde_45 (-100 %), Acetone_59 (-100 %), Benzene_79 (-100 %) and 4 more",
    "yes",
    "0 earlier files: too few to say (needs 5)"
   ],
@@ -2025,19 +2047,19 @@
   ],
   "peak_remarks": [
    "",
+   "not to be trusted: its isotope peak holds -98 % of the signal its formula needs",
+   "not to be trusted: its isotope peak holds -99 % of the signal its formula needs",
+   "",
+   "not to be trusted: its isotope peak holds -100 % of the signal its formula needs",
+   "not to be trusted: its isotope peak holds -100 % of the signal its formula needs",
+   "not to be trusted: its isotope peak holds -100 % of the signal its formula needs",
    "",
    "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
-   "",
+   "not to be trusted: its isotope peak holds -119 % of the signal its formula needs",
+   "not to be trusted: its isotope peak holds -219 % of the signal its formula needs",
    "not detected",
-   "",
-   "",
+   "not to be trusted: its position is +30 ppm from the mass of its formula; its isotope peak holds -100 % of the signal its formula needs",
+   "not to be trusted: its isotope peak holds -100 % of the signal its formula needs",
    ""
   ],
   "peak_shape_ions": "H3[18O]+, H5[18O]O+, C6H4Cl3+, C6H4Cl2[37Cl]+",

@@ -211,16 +211,18 @@ def process_file(raw_path, config, output_directory=None, report=None):
                                           library=library, min_significance=review["significance"],
                                           min_fraction=review["min_fraction"], min_wing_fraction=review["wing_fraction"],
                                           tolerance_fwhm=review["formula_tolerance"]) if config.review else None)
+        doubts = [[] for _ in peak_list.names]  # per peak, what speaks against it being the ion of its formula
         if unexplained is not None:  # small peaks at one delay in flight time after the strong ones: said where they show
-            echoes = find_echo(fit, unexplained, peak_list.names, review["echo_share"], config.checks["independent_min_cps"], int(review["echo_places"]),
-                               review["follow_correlation"])
+            echoes = find_echo(fit, unexplained, peak_list.names, review["echo_share"], config.checks["independent_min_cps"],
+                               int(review["echo_places"]), review["follow_correlation"])
             evaluation.checks.append(echo_check(echoes))
             after = {round(mass, 6): strong for echo in echoes for strong, mass, _ in echo.places}
             unexplained = [replace(item, echo_of=after.get(round(item.mass, 6), "")) for item in unexplained]
-            told = {name: (f"at the place of the echo of {strong} ({echo.delay:.0f} bins after it, as after the other strong peaks; "
-                           f"time series correlate {together:.2f}): may be no ion of its own")
-                    for echo in echoes for name, strong, together in echo.listed}
-            checks = [replace(check, remarks=check.remarks + (told[check.name],)) if check.name in told else check for check in checks]
+            for echo in echoes:
+                for name, strong, together in echo.listed:
+                    doubts[peak_list.names.index(name)].append(
+                        f"at the place of the echo of {strong} ({echo.delay:.0f} bins after it, as after the other strong peaks; "
+                        f"time series correlate {together:.2f}), it may be no ion of its own")
         alternatives = None
         if library is not None:  # what else each peak could be: library ions within one peak width without a peak of their own
             resolution = fit.peak_shape.model.resolution
@@ -234,12 +236,25 @@ def process_file(raw_path, config, output_directory=None, report=None):
             checks = [replace(check, remarks=check.remarks + (f"beside an ion from the ion source ({100 * share:.0f} % of the signal "
                                                               "at this unit mass is theirs): uncertain",)) if flagged else check
                       for check, flagged, share in zip(checks, beside, evaluation.source_share)]
-        apart = None if evaluation.source_related is None else evaluation.source_related | beside
-        evaluation.checks.append(isotope_check(identities, config.checks["isotope_ratio"], apart=apart))
-        problems = formula_problems(config, peak_list)
+        # Not judged by their isotopes: the ions from the ion source, the peaks beside them, and peaks at the place of an echo.
+        apart = np.array([bool(doubt) for doubt in doubts]) | beside
+        if evaluation.source_related is not None:
+            apart = apart | evaluation.source_related
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)  # a peak outside the recorded mass range has no value at all
-            evaluation.checks.append(formula_check(peak_list.names, problems, np.nanmean(fit.cps, axis=0)))
+            mean_cps = np.nanmean(fit.cps, axis=0)
+        evaluation.checks.append(isotope_check(identities, config.checks["isotope_ratio"], apart=apart, signal=mean_cps,
+                                               most=config.checks["doubtful_share"]))
+        for k, (item, peak, out) in enumerate(zip(identities, evaluation.peaks, apart)):
+            if peak.independent and abs(peak.mass_error_ppm) > config.checks["mass_error_ppm"]:
+                doubts[k].append(f"its position is {peak.mass_error_ppm:+.0f} ppm from the mass of its formula")
+            if item.isotope_step and item.listed.isotope == "does not fit" and not out:
+                doubts[k].append(f"its isotope peak holds {100 * (item.isotope_ratio / item.listed.expected_ratio - 1):+.0f} % "
+                                 "of the signal its formula needs")
+        checks = [replace(check, remarks=check.remarks + ("not to be trusted: " + "; ".join(doubt),)) if doubt else check
+                  for check, doubt in zip(checks, doubts)]
+        problems = formula_problems(config, peak_list)
+        evaluation.checks.append(formula_check(peak_list.names, problems, mean_cps))
         if config.history:  # compare with the files measured before on this instrument, then add this one
             numbers, start = summary(fit, evaluation, calibration_ions), str(fit.time[0])[:19]
             record = history_path(target.parent, config.instrument)
@@ -257,10 +272,12 @@ def process_file(raw_path, config, output_directory=None, report=None):
                             write_peak_checks(f"{stem}.peak_checks.csv", checks, alternatives, identities),
                             write_evaluation(f"{stem}.evaluation.csv", evaluation))
         if config.report if report is None else report:
+            from fairtof.overview import file_summary, landing_html
             from fairtof.report import write_report  # needs matplotlib, which is optional
 
             review_files += (write_report(f"{stem}.report.html", Path(raw_path).name, fit, peak_list, evaluation,
-                                          calibration_ions, unexplained, checks, names, selection),)
+                                          calibration_ions, unexplained, checks, names, selection,
+                                          landing_html(file_summary(target))),)
         residual = fit.calibration_residual_ppm
         worst = float(np.nanmax(np.abs(residual))) if np.any(np.isfinite(residual)) else float("nan")
         step = float(np.median(np.diff(fit.time)) / np.timedelta64(1, "s")) if len(fit.time) > 1 else float("nan")

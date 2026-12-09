@@ -416,7 +416,7 @@ def identify(fit, peak_list, evaluation, alternatives=None, satellites=None, n_s
     return found
 
 
-def isotope_check(identities, limit=0.05, named=5, apart=None):
+def isotope_check(identities, limit=0.05, named=5, apart=None, signal=None, most=0.05):
     """Return the `evaluation.Check` of the isotope ratios: does a peak have at least the isotope signal its formula needs?
 
     A ratio below that of the formula is outside the limit: isotopes cannot be missing.
@@ -425,6 +425,11 @@ def isotope_check(identities, limit=0.05, named=5, apart=None):
     largest peaks of each kind are named. ``apart`` marks peaks (True) that are not
     judged: the ions from the ion source, whose isotope peaks are not as wide as
     they are, and the peaks beside them; how many of these fall short is told.
+
+    A peak that falls short is marked as not to be trusted. With ``signal`` (the mean
+    signal of each peak) the file stands as long as such peaks hold at most ``most``
+    of the signal of the peaks that are judged or could be; without it, any peak that
+    falls short is outside the limit.
     """
     apart = np.zeros(len(identities), dtype=bool) if apart is None else np.asarray(apart, dtype=bool)
     aside = [item for item, out in zip(identities, apart) if out and item.isotope_step and item.listed.isotope == "does not fit"]
@@ -442,7 +447,17 @@ def isotope_check(identities, limit=0.05, named=5, apart=None):
         return text + (f" and {len(items) - named} more" if len(items) > named else "")
 
     result = f"{len(tested) - len(low) - len(high)} have the ratio of their formula"
-    result += f"; {len(low)} too little: {some(low)}" if low else ""
+    share = None
+    if signal is not None:
+        size = np.clip(np.nan_to_num(np.asarray(signal, dtype=float)), 0.0, None)
+        compounds = float(size[~apart].sum())
+        short = np.array([item.isotope_step and item.listed.isotope == "does not fit" for item in identities], dtype=bool) & ~apart
+        share = float(size[short].sum()) / compounds if compounds > 0 else float(bool(low))
+    marked = "" if share is None else f", marked as not to be trusted ({100 * share:.2g} % of the signal of the compounds)"
+    result += f"; {len(low)} too little{marked}: {some(low)}" if low else ""
     result += f"; {len(high)} more (other signal at the place of the isotope peak, which decides nothing)" if high else ""
     result += f"; apart, too little: {some(aside)}" if aside else ""
-    return Check("Isotopes", question, result, f"none below by more than {100 * limit:g} % or 3 uncertainties", not low)
+    if share is None:
+        return Check("Isotopes", question, result, f"none below by more than {100 * limit:g} % or 3 uncertainties", not low)
+    return Check("Isotopes", question, result, f"those below by more than {100 * limit:g} % or 3 uncertainties hold at most {100 * most:g} % "
+                 "of the signal of the compounds", share <= most)
