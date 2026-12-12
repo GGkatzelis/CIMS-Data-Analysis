@@ -182,8 +182,12 @@ class PeakShapeModel:
     def shape(self, mass):
         """Return the `PeakShape` at ``mass`` (a single number)."""
         mass = float(mass)
-        if self._own(mass) is not None:
-            return self.own[self._own(mass)][0]
+        found = self._cache.get(mass)                                     # only ions without a shape of their own are kept there
+        if found is not None:
+            return found
+        known = self._own(mass)
+        if known is not None:
+            return self.own[known][0]
         if mass not in self._cache:
             position = np.interp(np.log(mass), self._log_masses, np.arange(len(self.masses)))
             below = min(int(position), len(self.masses) - 1)

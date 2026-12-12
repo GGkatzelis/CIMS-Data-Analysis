@@ -24,6 +24,7 @@ peak list.
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -96,9 +97,14 @@ class PeakFitter:
             first, last = low[members].min(), high[members].max()
             design = np.zeros((last - first, len(members)))
             for column, k in enumerate(members):
-                design[low[k] - first : high[k] - first, column] = self._unit_peak(self.masses[k], position[k], fwhm[k], low[k], high[k])
                 group_of[k] = (index, column)
             self._groups.append({"members": members, "first": first, "last": last, "design": design, "tied": []})
+        fitted = np.flatnonzero(self.inside)                              # all peaks of unit area at once
+        values, start = self._unit_peaks(self.masses[fitted], position[fitted], fwhm[fitted], low[fitted], high[fitted])
+        for at, k in zip(start.tolist(), fitted.tolist()):
+            index, column = group_of[k]
+            first = self._groups[index]["first"]
+            self._groups[index]["design"][low[k] - first : high[k] - first, column] = values[at : at + high[k] - low[k]]
 
         # Isotope peaks. The part of one that lies inside its main peak's own group
         # goes into that peak's column. Any other part is kept as a "tied" piece: it
@@ -107,45 +113,49 @@ class PeakFitter:
         self._loose = []  # tied pieces as (main peak, first bin, values per unit area of the main peak)
         firsts = np.array([g["first"] for g in self._groups])
         lasts = np.array([g["last"] for g in self._groups])
+        # An ion that keeps its own shape and width gives them to its isotope peaks: they are the same ion.
+        # Not so where the ion has them for being very strong and the isotope peak is not (`PeakShapeModel.lends`).
+        can_lend = hasattr(self._peak_shape, "lend_limit")
+        main, sat_mass, ratio, lent, plain = [], [], [], [], []           # one entry per isotope peak, in the order of the peaks
         for k, satellites in enumerate(isotope_peaks or []):
             if k not in group_of or not satellites:
                 continue
-            sat_mass = np.array([m for m, _ in satellites])
-            if np.any(sat_mass <= self.masses[k]):
+            if min(m for m, _ in satellites) <= self.masses[k]:
                 raise ValueError(f"isotope peaks must be heavier than their main peak at {self.masses[k]}")
-            # An ion that keeps its own shape and width gives them to its isotope peaks: they are the same ion.
-            # Not so where the ion has them for being very strong and the isotope peak is not (`PeakShapeModel.lends`).
-            limit = self._peak_shape.lend_limit(self.masses[k]) if hasattr(self._peak_shape, "lend_limit") else None
-            lent = np.array([limit is not None and ratio >= limit for _, ratio in satellites], dtype=bool)
-            sat_pos, sat_fwhm = np.empty(len(satellites)), np.empty(len(satellites))
-            sat_low, sat_high = np.empty(len(satellites), dtype=int), np.empty(len(satellites), dtype=int)
-            for chosen, like in ((lent, self.masses[k]), (~lent, None)):
-                if chosen.any():
-                    sat_pos[chosen], sat_fwhm[chosen], sat_low[chosen], sat_high[chosen] = self._place(sat_mass[chosen], like)
-            own, column = group_of[k]
-            for (mass, ratio), takes, pos, width, lo, hi in zip(satellites, lent, sat_pos, sat_fwhm, sat_low, sat_high):
-                like = self.masses[k] if takes else None
-                lo, hi = max(int(lo), 0), min(int(hi), n_samples)
-                if hi <= lo:
-                    continue
-                values = ratio * self._unit_peak(mass, pos, width, lo, hi, like)
-                if limit is not None and not takes:
-                    values = values * self._height_ratio(self.masses[k], mass)
+            limit = self._peak_shape.lend_limit(self.masses[k]) if can_lend else None
+            for mass, part in satellites:
+                main.append(k), sat_mass.append(mass), ratio.append(part)
+                lent.append(limit is not None and part >= limit), plain.append(limit is not None and not part >= limit)
+        if main:
+            main, sat_mass, ratio, lent = np.array(main), np.array(sat_mass, dtype=float), np.array(ratio, dtype=float), np.array(lent, dtype=bool)
+            like = np.where(lent, self.masses[main], sat_mass)
+            sat_pos, sat_fwhm, sat_low, sat_high = self._place(sat_mass, like)
+            sat_low, sat_high = np.maximum(sat_low, 0), np.minimum(sat_high, n_samples)
+            kept = np.flatnonzero(sat_high > sat_low)
+            values, start = self._unit_peaks(like[kept], sat_pos[kept], sat_fwhm[kept], sat_low[kept], sat_high[kept])
+            values *= np.repeat(ratio[kept], (sat_high - sat_low)[kept])
+            first_of, last_of = firsts.tolist(), lasts.tolist()
+            for at, i in zip(start.tolist(), kept.tolist()):
+                k, lo, hi = int(main[i]), int(sat_low[i]), int(sat_high[i])
+                piece = values[at : at + hi - lo]
+                if plain[i]:
+                    piece *= self._height_ratio(self.masses[k], sat_mass[i])
+                own, column = group_of[k]
                 group = self._groups[own]
                 a, b = max(lo, group["first"]), min(hi, group["last"])
-                pieces = [(lo, hi)]
+                pieces = ((lo, hi),)
                 if b > a:
-                    group["design"][a - group["first"] : b - group["first"], column] += values[a - lo : b - lo]
-                    pieces = [(lo, a), (b, hi)]
+                    group["design"][a - group["first"] : b - group["first"], column] += piece[a - lo : b - lo]
+                    pieces = ((lo, a), (b, hi))
                 for a, b in pieces:
                     if b <= a:
                         continue
-                    self._loose.append((k, a, values[a - lo : b - lo]))
-                    for index in np.flatnonzero((firsts < b) & (lasts > a)):
-                        if index > own:
-                            other = self._groups[index]
-                            c, d = max(a, other["first"]), min(b, other["last"])
-                            other["tied"].append((k, c - other["first"], values[c - lo : d - lo]))
+                    self._loose.append((k, a, piece[a - lo : b - lo]))
+                    # The groups lie one after the other: those with first < b and last > a.
+                    for index in range(max(bisect_right(last_of, a), own + 1), bisect_left(first_of, b)):
+                        other = self._groups[index]
+                        c, d = max(a, other["first"]), min(b, other["last"])
+                        other["tied"].append((k, c - other["first"], piece[c - lo : d - lo]))
         self.inflation = np.full(len(self.masses), np.nan)
         for group in self._groups:
             group["solve"] = np.linalg.pinv(group["design"], rcond=1e-8)
@@ -187,6 +197,44 @@ class PeakFitter:
         """Return a peak of unit area sampled on bins ``low`` to ``high`` (exclusive), with the shape of the peak at ``like``."""
         shape = self._peak_shape.shape(mass if like is None else like)
         return shape((np.arange(low, high) - position) / fwhm) / (fwhm * shape.area_per_height)
+
+    def _unit_peaks(self, like, position, fwhm, low, high):
+        """Return peaks of unit area, one after the other in one array, and where each starts in it.
+
+        Peak i has the shape of the peak at ``like[i]`` and is sampled on bins ``low[i]`` to ``high[i]`` (exclusive):
+        the same values as `_unit_peak` gives one peak at a time.
+        """
+        shapes = [self._peak_shape.shape(mass) for mass in np.asarray(like, dtype=float).tolist()]
+        length = np.asarray(high) - np.asarray(low)
+        start = np.concatenate(([0], np.cumsum(length)))[:-1]
+        out = np.empty(int(length.sum()))
+        if not shapes:
+            return out, start
+        grid = getattr(shapes[0], "grid", None)
+        same = {id(None): False}                                          # a shape without a grid is asked one peak at a time
+        for shape in shapes:                                              # nearly always one grid for all shapes
+            other = getattr(shape, "grid", None)
+            if id(other) not in same:
+                same[id(other)] = hasattr(shape, "values") and (other is grid or (len(other) == len(grid) and np.array_equal(other, grid)))
+        together = np.array([same[id(getattr(shape, "grid", None))] for shape in shapes], dtype=bool)
+        scale = np.asarray(fwhm, dtype=float) * np.array([shape.area_per_height for shape in shapes])
+        if together.all():
+            rows = np.repeat(np.arange(len(shapes)), length)
+            x = (np.arange(len(out)) - np.repeat(start - low, length) - np.repeat(position, length)) / np.repeat(fwhm, length)
+            # Straight lines between the points of each shape, as `numpy.interp` draws them; zero outside the grid.
+            last = len(grid) - 1
+            j = np.clip(np.searchsorted(grid, x, side="right") - 1, 0, last)
+            after = np.minimum(j + 1, last)
+            table = np.array([shape.values for shape in shapes])
+            here, there, left = table[rows, j], table[rows, after], grid[j]
+            with np.errstate(invalid="ignore", divide="ignore"):
+                between = (there - here) / (grid[after] - left) * (x - left) + here
+            between = np.where((j == last) | (x == left), here, between)
+            out[:] = np.where((x >= grid[0]) & (x <= grid[last]), between, 0.0) / np.repeat(scale, length)
+            return out, start
+        for i, shape in enumerate(shapes):
+            out[start[i] : start[i] + length[i]] = shape((np.arange(low[i], high[i]) - position[i]) / fwhm[i]) / scale[i]
+        return out, start
 
     def fit(self, spectra, baseline=None, units_per_ion=1.0):
         """Return (areas, sigma), each of shape (n_spectra, n_peaks).
