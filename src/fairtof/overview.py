@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 import html
+import re
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -100,7 +101,7 @@ def file_summary(result):
     out = ~result.reported
     compound = ~source & ~beside & ~out
     total = float(mean[compound].sum())
-    marked = sorted(((name, float(size), next(part[len(TRUST):] for part in remark.split("; ") if part.startswith(TRUST)))
+    marked = sorted(((name, float(size), remark[remark.index(TRUST) + len(TRUST):])
                      for name, size, remark, flag in zip(result.names, mean, result.remarks, result.not_trusted) if flag and TRUST in remark),
                     key=lambda item: -item[1])
     residual = np.abs(np.asarray(result.calibration_residual, dtype=float))
@@ -170,6 +171,27 @@ def landing_html(summary, named=10):
     return "".join(parts) + "</section>"
 
 
+MEANING = (
+    ("echo of", "Echo: a small peak follows every strong peak at one fixed delay in flight time, the same number of bins at every mass. "
+                "That is left-over signal of the detection, not an ion. A listed peak at such a place, that is small beside the strong peak "
+                "and follows it in time, holds this echo and not its own ion."),
+    ("from the mass of its formula", "Position: the peak stands free of its neighbours, so its position is measured, and it lies further from "
+                                     "the mass of its formula than the mass calibration allows. There is signal, but of another ion than the formula says."),
+    ("isotope peak", "Isotope peak: an ion of this formula must show an isotope peak of known size one mass higher. Less signal is found there than "
+                     "the formula needs, beyond the uncertainty, so at least part of the peak belongs to another ion."),
+)
+
+
+def _reasons(found):
+    """The reasons a peak was marked for over the files in words: one per kind of reason, with the number of files where the kinds differ."""
+    kinds = {}
+    for reason, count in found.most_common():                            # the same words with other numbers are one kind
+        first, files = kinds.get(re.sub(r"[-+]?\d+(\.\d+)?", "#", reason), (reason, 0))
+        kinds[re.sub(r"[-+]?\d+(\.\d+)?", "#", reason)] = (first, files + count)
+    words = [reason + (f" (in {files} files)" if len(kinds) > 1 else "") for reason, files in kinds.values()]
+    return "; or ".join(words)
+
+
 def _result_files(sources):
     found = []
     for source in sources:
@@ -196,6 +218,9 @@ def write_overview(sources, target):
     outside = Counter(step for s in summaries for step, (passed, _) in zip(STEPS, s.steps) if passed is False)
     marked = Counter(name for s in summaries for name, _, _ in s.marked)
     size = {name: float(np.mean([cps for s in summaries for other, cps, _ in s.marked if other == name])) for name in marked}
+    share = {name: float(np.mean([cps / s.compound_cps for s in summaries for other, cps, _ in s.marked if other == name and s.compound_cps > 0] or [np.nan]))
+             for name in marked}
+    reasons = {name: Counter(reason for s in summaries for other, _, reason in s.marked if other == name) for name in marked}
     compounds = np.array([s.compound_cps for s in summaries])
     shares = np.array([s.trusted_share for s in summaries])
     text = html.escape
@@ -207,9 +232,18 @@ def write_overview(sources, target):
            + (f"In peaks without a mark: {_percent(np.nanmin(shares))} to {_percent(np.nanmax(shares))} of the signal of the compounds "
               f"({np.min(compounds):.4g} to {np.max(compounds):.4g} ions per second)." if n and np.any(np.isfinite(shares)) else "") + "</p>"]
     if marked:
-        rows = [[_cell(text(name)), _cell(f"{count} of {n}", True), _cell(f"{size[name]:.3g}", True)] for name, count in marked.most_common(20)]
-        out.append("<h2>Peaks marked as not to be trusted</h2><div class=wrap>" + _table(["Peak", "files", "ions per second where marked"], rows)
-                   + "</div>" + (f"<p class=sub>and {len(marked) - 20} more peaks.</p>" if len(marked) > 20 else ""))
+        rows = [[_cell(text(name)), _cell(f"{count} of {n}", True), _cell(f"{size[name]:.3g}", True), _cell(_percent(share[name], 2) if not share[name] < 5e-5 else "below 0.01 %", True),
+                 _cell(text(_reasons(reasons[name])))] for name, count in marked.most_common(20)]
+        kinds = [words for key, words in MEANING if any(key in reason for found in reasons.values() for reason in found)]
+        out.append("<h2>Peaks marked as not to be trusted</h2>"
+                   "<p>A check speaks against these peaks being the ion of their formula. Their values are in the result files unchanged, "
+                   "with the mark and its reason beside them, so that whoever uses the data can leave them out. "
+                   "A file stays for delivery while the marked peaks hold little of the signal of the compounds "
+                   "(the limit is in the settings and in the checks of each report).</p><div class=wrap>"
+                   + _table(["Peak", "files", "ions per second where marked", "of the signal of the compounds", "Why"], rows)
+                   + "</div><p class=sub>The numbers in the reasons are those of most files; they differ a little from file to file."
+                   + (f" And {len(marked) - 20} more peaks." if len(marked) > 20 else "") + "</p>"
+                   + ("<ul>" + "".join(f"<li>{text(words)}</li>" for words in kinds) + "</ul>" if kinds else ""))
     header = ["File", "Start (UTC)", "Spectra", "For delivery"] + list(STEPS) + [
         "Peaks", "Marked", "Signal without a mark", "Compounds (ions/s)", "Ion source (ions/s)", "Calibration (ppm, 95 %)", "Not reproduced", "Left over (ions/s)"]
     rows = []

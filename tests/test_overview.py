@@ -1,4 +1,5 @@
 """What a file provides, in a fixed form: the first screen of the report and the page over many files."""
+import html
 import csv
 
 import numpy as np
@@ -82,6 +83,8 @@ def test_one_page_and_one_table_over_many_files(folder, tmp_path, capsys):
     one = file_summary(first.result)
     if one.marked:
         assert "<h2>Peaks marked as not to be trusted</h2>" in text and one.marked[0][0] in text
+        assert "<th>Why</th>" in text and html.escape(one.marked[0][2]) in text        # the reason stands beside the peak
+        assert "Their values are in the result files unchanged" in text and "<li>" in text  # and what the mark and each kind of reason mean
     with open(tmp_path / "campaign.csv", newline="", encoding="utf-8") as stream:
         rows = list(csv.DictReader(stream))
     assert [row["file"] for row in rows] == ["first.h5", "second.h5"] and rows[0]["peaks"] == str(one.peaks)
