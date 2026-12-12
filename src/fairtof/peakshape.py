@@ -175,6 +175,9 @@ class PeakShapeModel:
         """Return m/z / FWHM at ``mass`` (a number or an array)."""
         mass = np.asarray(mass, dtype=float)
         out = np.interp(np.log(mass), self._log_masses, self.resolutions)
+        if mass.ndim == 0:                                                # one value, asked for very often: the same answer without arrays
+            known = self._own(float(mass))
+            return out if known is None and not len(self._own_masses) else np.asarray(out if known is None else self.own[known][1], dtype=float)
         for known in self._own_masses:
             out = np.where(np.abs(mass - known) <= 1e-7 * known, self.own[known][1], out)
         return out

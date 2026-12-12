@@ -279,7 +279,7 @@ def unexplained_signal(fit, peak_list=None, min_significance=6.0, min_fraction=0
     # Take the most significant place first and nothing else within 1.5 peak widths of it.
     chosen = []
     for i in np.argsort(-significance):
-        if keep[i] and all(abs(mass[i] - mass[j]) > 1.5 * width[i] for j in chosen):
+        if keep[i] and np.all(np.abs(mass[i] - mass[chosen]) > 1.5 * width[i]):
             chosen.append(i)
 
     # The walk finds a place to a quarter of a peak width. Between its neighbours on the walk the

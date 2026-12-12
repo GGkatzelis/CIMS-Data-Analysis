@@ -239,22 +239,34 @@ def fitted_position(fit, masses, mean, k, free, reach=3.0, span=1.0, steps=41, p
         return None
     bins = np.arange(first, last)
 
-    def profile(at):
-        own = at / float(model.resolution(at))
-        position, fwhm = float(cal.bin(at)), float(cal.bin(at + own / 2.0) - cal.bin(at - own / 2.0))
-        shape = model.shape(round(at))
-        return shape((bins - position) / fwhm) / (fwhm * shape.area_per_height)
+    def profiles(at):
+        """Peaks of unit area at the m/z ``at``, one per row."""
+        at = np.asarray(at, dtype=float)
+        if not len(at):
+            return np.empty((0, len(bins)))
+        own = at / model.resolution(at)
+        position, fwhm = cal.bin(at), cal.bin(at + own / 2.0) - cal.bin(at - own / 2.0)
+        x = (bins[None, :] - position[:, None]) / fwhm[:, None]
+        shapes = [model.shape(round(one)) for one in at.tolist()]         # the shape changes slowly with mass
+        if all(shape is shapes[0] for shape in shapes):
+            return shapes[0](x) / (fwhm * shapes[0].area_per_height)[:, None]
+        return np.array([shape(row) / (width_here * shape.area_per_height) for shape, row, width_here in zip(shapes, x, fwhm)])
 
-    group = [j for j in np.flatnonzero(free) if abs(masses[j] - mass) < reach * width and j != k]
+    near = np.asarray(free, dtype=bool) & (np.abs(np.asarray(masses, dtype=float) - mass) < reach * width)
+    near[k] = False
+    group = np.flatnonzero(near).tolist()
     residual = (fit.mean_spectrum - fit.mean_baseline - fit.mean_model)[first:last]
-    target = residual + sum(mean[j] / fit.counts_to_cps * profile(float(masses[j])) for j in group + [k])
+    target = 0
+    for j, unit in zip(group + [k], profiles(np.asarray(masses, dtype=float)[group + [k]])):
+        target = target + mean[j] / fit.counts_to_cps * unit
+    target = residual + target
     variance = np.clip(fit.mean_model + fit.mean_baseline, 0.0, None)[first:last] * fit.units_per_ion / len(fit.time)
     weight = 1.0 / np.sqrt(np.maximum(variance, np.max(variance) * 1e-6 + 1e-30))
-    others = [profile(float(placed[j])) for j in group]
     offsets = np.linspace(-span, span, steps)
+    others = list(profiles(np.asarray(placed, dtype=float)[group]))
     sums, sizes = [], []
-    for offset in offsets:
-        design = np.column_stack([profile(mass + offset * width)] + others) * weight[:, None]
+    for own in profiles(mass + offsets * width):
+        design = np.column_stack([own] + others) * weight[:, None]
         sizes_here, *_ = np.linalg.lstsq(design, target * weight, rcond=None)
         left = design @ sizes_here - target * weight
         sums.append(float(left @ left))
