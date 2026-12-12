@@ -171,3 +171,62 @@ def test_peaks_command_and_settings_errors(folder, tmp_path, capsys):
         assert main(["peaks", str(path)]) == 2
     capsys.readouterr()
 
+
+
+def test_several_files_at_once_give_what_one_after_the_other_gives(folder, tmp_path, capsys):
+    import shutil
+    import threading
+
+    from fairtof.cli import _Turn
+    from fairtof.results import Result
+
+    raws = tmp_path / "raw"
+    raws.mkdir()
+    for hour in range(3):                                                 # three files, an hour apart
+        copy = raws / f"2023.01.01-0{hour}h00m00s.h5"
+        shutil.copy(folder / "2023.01.01-00h00m00s.h5", copy)
+        with h5py.File(copy, "a") as h5:
+            h5["TimingData"].attrs["AcquisitionTimeZero"] = np.array([133334198233010000 + hour * 36_000_000_000], dtype="u8")
+    (raws / "2023.01.01-01h30m00s.h5").write_bytes(b"not a raw file")    # and one that fails, between them
+    settings = str(folder / "settings.toml")
+    assert main(["process", settings, str(raws / "*.h5"), "-o", str(tmp_path / "single")]) == 1
+    single = capsys.readouterr()
+    assert main(["process", settings, str(raws / "*.h5"), "-o", str(tmp_path / "many"), "--jobs", "3"]) == 1
+    many = capsys.readouterr()
+    assert "2023.01.01-01h30m00s.h5: FAILED" in many.err and many.err.count("FAILED") == single.err.count("FAILED") == 1
+    names = [line.split(":")[0] for line in many.out.splitlines() if line.startswith("2023")]
+    assert names == [f"2023.01.01-0{hour}h00m00s.h5" for hour in range(3)]   # said in the order given
+    for hour in range(3):
+        name = f"2023.01.01-0{hour}h00m00s.fairtof.nc"
+        one, other = Result.open(tmp_path / "single" / name), Result.open(tmp_path / "many" / name)
+        assert np.array_equal(one.cps, other.cps, equal_nan=True) and list(one.remarks) == list(other.remarks)
+        with netCDF4.Dataset(one.path) as a, netCDF4.Dataset(other.path) as b:
+            assert list(a["check_result"][:]) == list(b["check_result"][:]) and a.delivery == b.delivery
+            history = [text for step, text in zip(b["check_step"][:], b["check_result"][:]) if step == "History"]
+        assert history and history[0].startswith(("0 earlier files", "1 earlier file", "2 earlier files")[hour])   # compared with those before it
+    read = lambda where, name: [line.split(",")[0:2] for line in (tmp_path / where / name).read_text(encoding="utf-8").splitlines()]
+    record = next((tmp_path / "many").glob("fairtof_history_*.csv")).name
+    assert [row[0] for row in read("many", record)] == [row[0] for row in read("single", record)] and len(read("many", record)) == 4
+    log = (tmp_path / "many" / "fairtof_runs.csv").read_text(encoding="utf-8").splitlines()
+    assert len(log) == 4 and sum(line.startswith("processed,") for line in log) == 1   # one header, a line per file
+    assert main(["process", settings, str(raws / "*0h00m00s.h5"), "-o", str(tmp_path / "many"), "--jobs", "3", "--skip-existing"]) == 0
+    assert "skipped" in capsys.readouterr().out
+    assert main(["process", settings, str(raws / "*.h5"), "--jobs", "0"]) == 2 and "--jobs must be 1 or more" in capsys.readouterr().err
+
+    # The turn itself: whichever file is ready first, they pass in the order given; one that never enters lets the others go.
+    finished, changed, order = [False] * 4, threading.Condition(), []
+    turns = [_Turn(index, finished, changed, threading.Lock()) for index in range(4)]
+
+    def work(turn, wait):
+        import time
+        time.sleep(wait)
+        with turn:
+            order.append(turn.index)
+
+    threads = [threading.Thread(target=work, args=(turns[index], wait)) for index, wait in ((3, 0.0), (2, 0.05), (0, 0.15))]
+    for thread in threads:
+        thread.start()
+    turns[1].finish()                                                     # failed before its turn
+    for thread in threads:
+        thread.join(timeout=10)
+    assert order == [0, 2, 3] and all(finished)

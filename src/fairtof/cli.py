@@ -21,32 +21,84 @@ def _raw_files(patterns):
     return files
 
 
+class _Turn:
+    """The turn of one file among those processed at once: it reaches the instrument history after the files before it.
+
+    Entered, it waits until every file before this one in the run has finished its turn (or failed, or was left
+    out), and leaving it lets the next one go. Each file is so compared with the same earlier files as in a run
+    of one file after the other. ``writing`` is held while a line is added to a file that all of them write.
+    """
+
+    def __init__(self, index, finished, changed, writing):
+        self.index, self.finished, self.changed, self.writing = index, finished, changed, writing
+
+    def __enter__(self):
+        with self.changed:
+            self.changed.wait_for(lambda: all(self.finished[: self.index]))
+        return self
+
+    def __exit__(self, *problem):
+        self.finish()
+        return False
+
+    def finish(self):
+        with self.changed:
+            self.finished[self.index] = True
+            self.changed.notify_all()
+
+
+def _one(raw_path, settings, output, report, turn=None):
+    """Process one raw file; return (failed, what to print, what to print as an error)."""
+    try:
+        done = process_file(raw_path, load_config(settings), output, True if report else None, turn)
+    except Exception as problem:  # one bad file must not stop an unattended run
+        return True, "", f"{raw_path.name}: FAILED: {type(problem).__name__}: {problem}"
+    finally:
+        if turn is not None:
+            turn.finish()  # also where it never came to its turn: the files after it must not wait
+    lines = [f"{raw_path.name}: {done.n_spectra} spectra of {done.time_resolution:.3g} s, {done.n_peaks} peaks, {done.seconds:.0f} s; "
+             f"{done.n_calibration_ions} of {done.n_calibration_candidates} calibration ions used, largest residual "
+             f"{done.worst_calibration_ppm:.1f} ppm; {done.n_doubtful} doubtful peaks, "
+             f"{done.n_unexplained} places with unexplained signal -> {done.result}", f"  {done.delivery}"]
+    lines += [f"  look at: {check.step}: {check.question} {check.result} (limit {check.limit})" for check in done.checks if check.passed is False]
+    return False, "\n".join(lines), ""
+
+
 def _process(arguments):
     config = load_config(arguments.settings)
     files = _raw_files(arguments.raw)
     if not files:
         print("no raw files match", file=sys.stderr)
         return 2
-    failed = 0
+    if arguments.jobs < 1:
+        raise ValueError("--jobs must be 1 or more")
+    todo = []
     for raw_path in files:
-        target = result_path(raw_path, config, arguments.output)
-        if arguments.skip_existing and target.exists():
+        if arguments.skip_existing and result_path(raw_path, config, arguments.output).exists():
             print(f"{raw_path.name}: result exists, skipped")
-            continue
-        try:
-            done = process_file(raw_path, config, arguments.output, True if arguments.report else None)
-        except Exception as problem:  # one bad file must not stop an unattended run
-            failed += 1
-            print(f"{raw_path.name}: FAILED: {type(problem).__name__}: {problem}", file=sys.stderr)
-            continue
-        print(f"{raw_path.name}: {done.n_spectra} spectra of {done.time_resolution:.3g} s, {done.n_peaks} peaks, {done.seconds:.0f} s; "
-              f"{done.n_calibration_ions} of {done.n_calibration_candidates} calibration ions used, largest residual "
-              f"{done.worst_calibration_ppm:.1f} ppm; {done.n_doubtful} doubtful peaks, "
-              f"{done.n_unexplained} places with unexplained signal -> {done.result}")
-        print(f"  {done.delivery}")
-        for check in done.checks:
-            if check.passed is False:
-                print(f"  look at: {check.step}: {check.question} {check.result} (limit {check.limit})")
+        else:
+            todo.append(raw_path)
+    common = (arguments.settings, arguments.output, arguments.report)
+    if arguments.jobs == 1 or len(todo) < 2:
+        outcomes = (_one(raw_path, *common) for raw_path in todo)
+        return _say(outcomes)
+    from concurrent.futures import ProcessPoolExecutor
+    from multiprocessing import Manager
+
+    with Manager() as shared, ProcessPoolExecutor(min(arguments.jobs, len(todo))) as pool:
+        finished, changed, writing = shared.list([False] * len(todo)), shared.Condition(), shared.Lock()
+        turns = [_Turn(index, finished, changed, writing) for index in range(len(todo))]
+        return _say(pool.map(_one, todo, *([value] * len(todo) for value in common), turns))  # said in the order given
+
+
+def _say(outcomes):
+    failed = 0
+    for bad, text, error in outcomes:
+        failed += bad
+        if text:
+            print(text, flush=True)
+        if error:
+            print(error, file=sys.stderr, flush=True)
     return 1 if failed else 0
 
 
@@ -140,6 +192,8 @@ def main(argv=None):
     process.add_argument("-o", "--output", help="folder for the results (default: from the settings, else next to each raw file)")
     process.add_argument("--skip-existing", action="store_true", help="leave out raw files whose result file exists")
     process.add_argument("--report", action="store_true", help="also write a quality report with figures (needs matplotlib)")
+    process.add_argument("-j", "--jobs", type=int, default=1, help="process this many raw files at once (default 1); the results are the same, "
+                         "each file at once needs its own memory (about the size of the raw file unpacked)")
     process.set_defaults(run=_process)
 
     peaks = commands.add_parser("peaks", help="show the peak list a settings file leads to, with notes on the table")

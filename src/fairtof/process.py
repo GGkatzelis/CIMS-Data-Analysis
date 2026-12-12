@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 import warnings
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -128,12 +129,16 @@ def result_path(raw_path, config, output_directory=None):
     return Path(directory) / f"{raw_path.stem}.fairtof.nc"
 
 
-def process_file(raw_path, config, output_directory=None, report=None):
+def process_file(raw_path, config, output_directory=None, report=None, turn=None):
     """Process one raw file and write its result (and review) files; return a `Processed`.
 
     ``report`` switches the quality report (see `fairtof.report`) on or off; None
-    leaves it to the settings.
+    leaves it to the settings. ``turn`` is given where several files are processed
+    at once (`fairtof.cli`): entered, it waits until the files before this one have
+    been put into the instrument history, so that each file is compared with the same
+    files as when they are processed one after the other.
     """
+    turn = nullcontext() if turn is None else turn
     started = time.perf_counter()
     peak_list = load_peak_list(config)
     target = result_path(raw_path, config, output_directory)
@@ -255,15 +260,16 @@ def process_file(raw_path, config, output_directory=None, report=None):
                   for check, doubt in zip(checks, doubts)]
         problems = formula_problems(config, peak_list)
         evaluation.checks.append(formula_check(peak_list.names, problems, mean_cps))
-        if config.history:  # compare with the files measured before on this instrument, then add this one
-            numbers, start = summary(fit, evaluation, calibration_ions), str(fit.time[0])[:19]
-            record = history_path(target.parent, config.instrument)
-            evaluation.checks.extend(compare(numbers, start, read_history(record), Path(raw_path).name, config.changed))
-        write_result(target, raw, fit, peak_list, config, checks, calibration_ions, selection, names, evaluation, unexplained,
-                     alternatives, identities, problems)
-        if config.history:
-            update_history(record, Path(raw_path).name, start, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                           f"fairtof {fairtof.__version__}", numbers)
+        with turn:
+            if config.history:  # compare with the files measured before on this instrument, then add this one
+                numbers, start = summary(fit, evaluation, calibration_ions), str(fit.time[0])[:19]
+                record = history_path(target.parent, config.instrument)
+                evaluation.checks.extend(compare(numbers, start, read_history(record), Path(raw_path).name, config.changed))
+            write_result(target, raw, fit, peak_list, config, checks, calibration_ions, selection, names, evaluation, unexplained,
+                         alternatives, identities, problems)
+            if config.history:
+                update_history(record, Path(raw_path).name, start, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                               f"fairtof {fairtof.__version__}", numbers)
         review_files, n_unexplained = (), 0
         stem = target.with_suffix("")
         if config.review:
@@ -287,12 +293,13 @@ def process_file(raw_path, config, output_directory=None, report=None):
         data.processing_seconds = round(seconds, 1)
         data.time_resolution_seconds = step
     if config.history:  # trials and proposals are kept out of the run log as they are out of the history
-        log_run(target.parent, {
-            "processed": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "software": f"fairtof {fairtof.__version__}",
-            "raw_file": Path(raw_path).name, "start": start, "spectra": n_spectra, "time_resolution_s": step,
-            "bins_per_spectrum": n_bins, "peaks_fitted": len(peak_list), "library_ions": len(library) if library is not None else 0,
-            "review": "yes" if config.review else "no", "report": "yes" if bool(review_files) and str(review_files[-1]).endswith(".html") else "no",
-            "processing_seconds": seconds})
+        with getattr(turn, "writing", turn):                              # one line at a time where several files are processed at once
+            log_run(target.parent, {
+                "processed": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "software": f"fairtof {fairtof.__version__}",
+                "raw_file": Path(raw_path).name, "start": start, "spectra": n_spectra, "time_resolution_s": step,
+                "bins_per_spectrum": n_bins, "peaks_fitted": len(peak_list), "library_ions": len(library) if library is not None else 0,
+                "review": "yes" if config.review else "no", "report": "yes" if bool(review_files) and str(review_files[-1]).endswith(".html") else "no",
+                "processing_seconds": seconds})
     return Processed(target, review_files, n_spectra, len(peak_list), seconds, worst,
                      sum(1 for check in checks if check.remarks), n_unexplained,
                      tuple(evaluation.checks), len(calibration_ions), len(names),

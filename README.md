@@ -11,6 +11,7 @@ fairtof peaks    settings.toml                       # show the peak list and no
 fairtof process  settings.toml  raw/*.h5 -o results  # process raw files
 fairtof process  settings.toml  raw/*.h5 -o results --skip-existing   # only files not yet done
 fairtof process  settings.toml  raw/*.h5 -o results --report          # also write a quality report
+fairtof process  settings.toml  raw/*.h5 -o results --jobs 3          # three files at once: the same results in less time
 fairtof run      settings.toml  raw/*.h5              # a window first: see every limit, agree or change, then process
 fairtof view     results/file.fairtof.nc             # look through a processed file in a window
 fairtof extend   results/file.fairtof.nc             # propose more peaks from the signal left unexplained
