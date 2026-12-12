@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import csv
 import html
+import os
 import re
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 import numpy as np
 
@@ -26,6 +28,7 @@ body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;color:#1
 main{max-width:1500px;margin:0 auto;padding:20px 24px 48px} h1{font-size:22px;margin:0 0 4px} h2{font-size:16px;margin:22px 0 6px}
 .sub{color:#666;margin:0 0 12px} table{border-collapse:collapse;font-size:13px} th,td{padding:4px 9px;border-bottom:1px solid #e4e4e0;text-align:left;vertical-align:top}
 th{font-weight:600;white-space:nowrap} td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap} .wrap{overflow-x:auto}
+table.files th{white-space:normal;vertical-align:bottom} table.files th,table.files td{padding:4px 6px} table.files td:first-child{min-width:150px;max-width:230px;overflow-wrap:anywhere}
 .good{color:#006c10;font-weight:600} .look{color:#a8430f;font-weight:600} .none{color:#666} a{color:#1a4f8b}
 """
 
@@ -131,8 +134,8 @@ def _cell(text, numeric=False):
     return f"<td{' class=n' if numeric else ''}>{text}</td>"
 
 
-def _table(header, rows):
-    return ("<table><thead><tr>" + "".join(f"<th>{html.escape(name)}</th>" for name in header) + "</tr></thead><tbody>"
+def _table(header, rows, kind=""):
+    return (f"<table{' class=' + kind if kind else ''}><thead><tr>" + "".join(f"<th>{html.escape(name)}</th>" for name in header) + "</tr></thead><tbody>"
             + "".join("<tr>" + "".join(row) + "</tr>" for row in rows) + "</tbody></table>")
 
 
@@ -192,6 +195,14 @@ def _reasons(found):
     return "; or ".join(words)
 
 
+def _link(report, folder):
+    """The way from the folder of the overview to a report: relative where there is one, so that both can be moved together."""
+    try:
+        return quote(Path(os.path.relpath(report.resolve(), folder.resolve())).as_posix())
+    except ValueError:                                                   # on another drive: no relative way
+        return report.resolve().as_uri()
+
+
 def _result_files(sources):
     found = []
     for source in sources:
@@ -212,7 +223,9 @@ def write_overview(sources, target):
     peaks are marked as not to be trusted in how many files.
     """
     target = Path(target)
-    summaries = sorted((file_summary(path) for path in _result_files(sources)), key=lambda s: (s.start, s.file))
+    found = sorted(((file_summary(path), Path(path).parent) for path in _result_files(sources)), key=lambda item: (item[0].start, item[0].file))
+    summaries = [summary for summary, _ in found]
+    links = [_link(folder / summary.report, target.parent) if summary.report else "" for summary, folder in found]
     n = len(summaries)
     good = sum(1 for s in summaries if s.for_delivery)
     outside = Counter(step for s in summaries for step, (passed, _) in zip(STEPS, s.steps) if passed is False)
@@ -244,19 +257,23 @@ def write_overview(sources, target):
                    + "</div><p class=sub>The numbers in the reasons are those of most files; they differ a little from file to file."
                    + (f" And {len(marked) - 20} more peaks." if len(marked) > 20 else "") + "</p>"
                    + ("<ul>" + "".join(f"<li>{text(words)}</li>" for words in kinds) + "</ul>" if kinds else ""))
-    header = ["File", "Start (UTC)", "Spectra", "For delivery"] + list(STEPS) + [
+    shown = [k for k in range(len(STEPS)) if any(s.steps[k][0] is not None for s in summaries)]   # a step no file tested needs no column
+    never = [step for k, step in enumerate(STEPS) if k not in shown]
+    header = ["File", "Start (UTC)", "Spectra", "For delivery"] + [STEPS[k] for k in shown] + [
         "Peaks", "Marked", "Signal without a mark", "Compounds (ions/s)", "Ion source (ions/s)", "Calibration (ppm, 95 %)", "Not reproduced", "Left over (ions/s)"]
     rows = []
-    for s in summaries:
-        name = f'<a href="{text(s.report)}">{text(s.file)}</a>' if s.report else text(s.file)
+    for s, link in zip(summaries, links):
+        name = f'<a href="{text(link)}">{text(s.file)}</a>' if link else text(s.file)
         word, style, sign = MARK[s.for_delivery]
-        steps = [_cell(f'<span class={MARK[passed][1]} title="{text(result)}">{MARK[passed][2]}</span>') for passed, result in s.steps]
-        rows.append([_cell(name), _cell(text(s.start)), _cell(str(s.spectra), True), _cell(f'<span class={style} title="{text(s.delivery)}">{sign}</span>')]
+        steps = [_cell(f'<span class={MARK[passed][1]} title="{text(result)}">{MARK[passed][2]}</span>') for passed, result in (s.steps[k] for k in shown)]
+        rows.append([_cell(name), _cell(text(s.start[:16].replace("T", " ")), True), _cell(str(s.spectra), True), _cell(f'<span class={style} title="{text(s.delivery)}">{sign}</span>')]
                     + steps + [_cell(str(s.peaks), True), _cell(str(s.not_trusted), True), _cell(_percent(s.trusted_share), True),
                                _cell(f"{s.compound_cps:.4g}", True), _cell(f"{s.source_cps:.4g}", True), _cell(f"{s.calibration_ppm:.1f}", True),
                                _cell(_percent(s.not_reproduced), True), _cell(f"{s.left_over_cps:.4g}", True)])
     out.append("<h2>The files</h2><p class=sub>&#10003; within the limit, &#10007; outside, &ndash; not tested; the result of a step shows "
-               "when the pointer rests on its mark.</p><div class=wrap>" + _table(header, rows) + "</div></main></body></html>")
+               "when the pointer rests on its mark."
+               + (f" Not tested in any file, and so without a column: {text(', '.join(never))}." if never else "")
+               + "</p><div class=wrap>" + _table(header, rows, "files") + "</div></main></body></html>")
     target.write_text("".join(out), encoding="utf-8")
     with open(target.with_suffix(".csv"), "w", newline="", encoding="utf-8") as stream:
         table = csv.writer(stream)

@@ -1,5 +1,7 @@
 """What a file provides, in a fixed form: the first screen of the report and the page over many files."""
 import html
+import re
+from urllib.parse import unquote
 import csv
 
 import numpy as np
@@ -74,13 +76,18 @@ def test_the_first_screen_says_the_verdict_what_the_file_provides_each_step_and_
 
 def test_one_page_and_one_table_over_many_files(folder, tmp_path, capsys):
     where, first, second = folder
+    report = first.result.with_name(first.result.name.replace(".nc", ".report.html"))
+    report.write_text("<html></html>", encoding="utf-8")
     page = write_overview([where / "out"], tmp_path / "campaign.html")
     text = page.read_text(encoding="utf-8")
+    link = re.search(r'<a href="([^"]+)">', text).group(1)               # the overview lies in another folder than the reports
+    assert (tmp_path / unquote(link)).resolve() == report.resolve() and not link.startswith("file:")
     assert "<h1>Overview of 2 processed files</h1>" in text and text.index("first.h5") < text.index("second.h5")
-    assert '<a href="first.fairtof.report.html">first.h5</a>' in text and "<td>second.h5</td>" in text
+    assert f'<a href="{link}">first.h5</a>' in text and link.endswith("first.fairtof.report.html") and "<td>second.h5</td>" in text
     good = sum(1 for done in (first, second) if not done.delivery.startswith("not for delivery"))
-    assert f"{good} of 2 files are for delivery." in text and all(f"<th>{step}</th>" in text for step in STEPS)
+    assert f"{good} of 2 files are for delivery." in text and all((f"<th>{step}</th>" in text) != (step in text.split("without a column: ")[-1].split(".</p>")[0].split(", ")) for step in STEPS)   # a column, or named as never tested
     one = file_summary(first.result)
+    assert one.start[:16].replace("T", " ") + "</td>" in text and "table class=files" in text
     if one.marked:
         assert "<h2>Peaks marked as not to be trusted</h2>" in text and one.marked[0][0] in text
         assert "<th>Why</th>" in text and html.escape(one.marked[0][2]) in text        # the reason stands beside the peak
