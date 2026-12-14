@@ -22,6 +22,8 @@ from fairtof.results import Result
 
 STEPS = ("Mass calibration", "Mass assignment", "Peak shape", "Peak fit", "Baseline", "Uncertainty", "Isotopes", "Formulas")
 MARK = {True: ("within the limit", "good", "&#10003;"), False: ("outside the limit", "look", "&#10007;"), None: ("not tested", "none", "&ndash;")}
+INFORMATION = "for information"   # the state of a step whose checks have no limit: they say what was found, and nothing is decided by them
+MARK[INFORMATION] = ("for information (no limit)", "none", "i")
 TRUST = "not to be trusted: "
 STYLE = """
 body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;color:#1a1a19;background:#fff;line-height:1.45}
@@ -40,8 +42,9 @@ class FileSummary:
     file, start, end : name of the raw file and its first and last spectrum (UTC, to the second).
     spectra, step : number of spectra and seconds between them.
     delivery : the delivery mark of the file, as the result file holds it.
-    steps : per step of `STEPS`, in that order: (within the limit: True, False, or None if not tested; result of
-        its first deciding check, or of its first check if none decides).
+    steps : per step of `STEPS`, in that order: (within the limit: True, False, None if not tested, or
+        `INFORMATION` if the step was looked at and has no limit; result of its first deciding check, or of
+        its first check if none decides).
     peaks : number of fitted peaks.
     source, beside, not_reported, not_trusted : how many of them are ions from the ion source, stand beside
         such ions, have a formula that cannot exist, are marked as not to be trusted.
@@ -93,6 +96,9 @@ def _step(checks, step):
         return False, next(c["result"] for c in deciding if c["passed"] is False)
     if any(c["passed"] is True for c in deciding):
         return True, deciding[0]["result"]
+    told = [c for c in mine if c["passed"] is not None]              # looked at, with no limit: not the same as not tested
+    if told and not deciding:
+        return INFORMATION, told[0]["result"]
     return None, (mine[0]["result"] if mine else "not tested")
 
 
@@ -270,7 +276,7 @@ def write_overview(sources, target):
                     + steps + [_cell(str(s.peaks), True), _cell(str(s.not_trusted), True), _cell(_percent(s.trusted_share), True),
                                _cell(f"{s.compound_cps:.4g}", True), _cell(f"{s.source_cps:.4g}", True), _cell(f"{s.calibration_ppm:.1f}", True),
                                _cell(_percent(s.not_reproduced), True), _cell(f"{s.left_over_cps:.4g}", True)])
-    out.append("<h2>The files</h2><p class=sub>&#10003; within the limit, &#10007; outside, &ndash; not tested; the result of a step shows "
+    out.append("<h2>The files</h2><p class=sub>&#10003; within the limit, &#10007; outside, &ndash; not tested, i for information (a step without a limit); the result of a step shows "
                "when the pointer rests on its mark."
                + (f" Not tested in any file, and so without a column: {text(', '.join(never))}." if never else "")
                + "</p><div class=wrap>" + _table(header, rows, "files") + "</div></main></body></html>")
@@ -283,7 +289,7 @@ def write_overview(sources, target):
                           "calibration_ppm_95", "share_not_reproduced", "left_over_places", "left_over_cps", "peaks_not_trusted"])
         for s in summaries:
             table.writerow([s.file, s.start, s.end, s.spectra, f"{s.step:g}", {True: "yes", False: "no", None: ""}[s.for_delivery], s.delivery]
-                           + [{True: "within", False: "outside", None: "not tested"}[passed] for passed, _ in s.steps]
+                           + [{True: "within", False: "outside", None: "not tested", INFORMATION: INFORMATION}[passed] for passed, _ in s.steps]
                            + [s.peaks, s.source, s.beside, s.not_reported, s.not_trusted, f"{s.trusted_share:.4f}", f"{s.compound_cps:.4g}",
                               f"{s.source_cps:.4g}", f"{s.calibration_ppm:.2f}", f"{s.not_reproduced:.4f}", s.left_over, f"{s.left_over_cps:.4g}",
                               "; ".join(name for name, _, _ in s.marked)])

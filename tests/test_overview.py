@@ -9,7 +9,7 @@ import pytest
 
 from fairtof.cli import main
 from fairtof.config import load_config
-from fairtof.overview import STEPS, FileSummary, file_summary, landing_html, write_overview
+from fairtof.overview import INFORMATION, STEPS, FileSummary, _step, file_summary, landing_html, write_overview
 from fairtof.peaklist import ion_mass, isotope_peaks
 from fairtof.process import process_file
 from fairtof.results import Result
@@ -36,7 +36,7 @@ def test_the_summary_of_a_file_has_the_same_form_for_every_file(folder):
     one, two = file_summary(first.result), file_summary(Result.open(second.result))
     assert isinstance(one, FileSummary) and one.file == "first.h5" and two.file == "second.h5"
     assert one.start < two.start and one.spectra == 10 and one.step == 30.0
-    assert len(one.steps) == len(two.steps) == len(STEPS) == 8 and all(passed in (True, False, None) and result for passed, result in one.steps)
+    assert len(one.steps) == len(two.steps) == len(STEPS) == 8 and all(passed in (True, False, None, INFORMATION) and result for passed, result in one.steps)
     result = Result.open(first.result)
     assert one.peaks == len(result.names) and one.source == int(result.source_ion.sum()) >= 1 and one.beside == int(result.beside_source.sum()) == 1
     assert one.not_trusted == int(result.not_trusted.sum()) == len(one.marked) and one.not_reported == 0
@@ -96,7 +96,7 @@ def test_one_page_and_one_table_over_many_files(folder, tmp_path, capsys):
         rows = list(csv.DictReader(stream))
     assert [row["file"] for row in rows] == ["first.h5", "second.h5"] and rows[0]["peaks"] == str(one.peaks)
     assert rows[0]["for_delivery"] == ("yes" if one.for_delivery else "no") and rows[0]["delivery"] == one.delivery
-    assert {rows[0][step.lower().replace(" ", "_")] for step in STEPS} <= {"within", "outside", "not tested"}
+    assert {rows[0][step.lower().replace(" ", "_")] for step in STEPS} <= {"within", "outside", "not tested", "for information"}
     assert rows[0]["peaks_not_trusted"] == "; ".join(name for name, _, _ in one.marked) and float(rows[0]["trusted_share"]) == pytest.approx(one.trusted_share, abs=1e-4)
     single = write_overview([second.result], tmp_path / "one.html").read_text(encoding="utf-8")
     assert "Overview of 1 processed files" in single and "first.h5" not in single
@@ -105,3 +105,26 @@ def test_one_page_and_one_table_over_many_files(folder, tmp_path, capsys):
     (tmp_path / "empty").mkdir()
     with pytest.raises(ValueError, match="no result file"):
         write_overview([tmp_path / "empty"], tmp_path / "none.html")
+
+
+def test_a_step_without_a_limit_is_for_information_and_not_called_not_tested(folder, tmp_path):
+    def check(step, result, limit, passed):
+        return {"step": step, "result": result, "limit": limit, "passed": passed}
+    told = [check("Formulas", "3 cannot and are not reported", "for information", True)]
+    assert _step(told, "Formulas") == (INFORMATION, "3 cannot and are not reported")
+    assert _step(told, "Baseline") == (None, "not tested")                                        # no check at all
+    assert _step([check("Formulas", "could not be tested", "for information", None)], "Formulas") == (None, "could not be tested")
+    mixed = told + [check("Formulas", "could not be tested", "below 1", None)]                   # a limit that could not be tested stays not tested
+    assert _step(mixed, "Formulas")[0] is None
+    assert _step(told + [check("Formulas", "0.5", "below 1", True)], "Formulas") == (True, "0.5")
+    assert _step(told + [check("Formulas", "2", "below 1", False)], "Formulas") == (False, "2")
+    where, first, _ = folder
+    summary = file_summary(first.result)
+    formulas = summary.steps[STEPS.index("Formulas")]
+    assert formulas == (INFORMATION, "yes")                                                       # the real file: looked at, every formula can exist
+    row = landing_html(summary).split("<td>Formulas</td>")[1].split("</tr>")[0]
+    assert "for information (no limit)" in row and "not tested" not in row
+    text = write_overview([where / "out"], tmp_path / "all.html").read_text(encoding="utf-8")
+    assert "<th>Formulas</th>" in text and "i for information" in text and 'title="yes">i</span>' in text
+    with open(tmp_path / "all.csv", newline="", encoding="utf-8") as stream:
+        assert next(csv.DictReader(stream))["formulas"] == "for information"
