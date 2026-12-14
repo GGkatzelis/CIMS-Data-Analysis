@@ -73,7 +73,7 @@ _ALLOWED = {
     "peak_table": {"path", "mode", "extra_ions", "suggest_elements", "library"},
     "calibration": {"ions", "model", "search_ppm", "coarse_search_ppm", "block", "select", "min_ions", "max_offset_ppm", "use_peak_list", "follow_outside"},
     "peak_shape": {"ions", "own", "max_ions_per_extraction"},
-    "fit": {"half_window", "isotope_threshold", "tie_listed_isotopes"},
+    "fit": {"half_window", "isotope_threshold", "tie_listed_isotopes", "negative_sigmas"},
     "formulas": {"max_attached", "radical_ions", "keep"},
     "output": {"directory", "review", "report", "history"},
     **{section: set(settings) for section, settings in LIMIT_SETTINGS.items()},
@@ -110,6 +110,7 @@ class Config:
     review: bool
     report: bool
     blanked: tuple = ()
+    negative_sigmas: float = 3.0
     history: bool = True
     changed: str | None = None
     suggest_elements: dict = field(default_factory=dict)
@@ -355,7 +356,7 @@ def load_config(path):
         max_ions_per_extraction=float(max_ions_per_extraction),
         max_attached=max_attached, radical_ions=radical_ions, keep_formulas=keep_formulas,
         half_window=float(get("fit", "half_window", 4.0)), isotope_threshold=float(get("fit", "isotope_threshold", 1e-4)),
-        tie_listed_isotopes=bool(get("fit", "tie_listed_isotopes", True)),
+        tie_listed_isotopes=bool(get("fit", "tie_listed_isotopes", True)), negative_sigmas=float(get("fit", "negative_sigmas", 3.0)),
         output_directory=directory, review=bool(get("output", "review", True)),
         report=bool(get("output", "report", False)), blanked=blanked, suggest_elements=dict(elements),
         history=bool(get("output", "history", True)), changed=changed, library=library,

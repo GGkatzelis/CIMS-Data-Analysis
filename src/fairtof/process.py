@@ -203,10 +203,15 @@ def process_file(raw_path, config, output_directory=None, report=None, turn=None
             isotope_peaks=satellites, tied=tied,
             block=config.block, model=config.calibration_model, search_ppm=config.search_ppm,
             half_window=config.half_window, reject_ppm=reject_ppm, own_shape_masses=own_shape, pooled_shape=pooled,
-            own_shape_lend=lend, followed=followed, width_masses=widths)
+            own_shape_lend=lend, followed=followed, width_masses=widths,
+            negative_sigmas=config.negative_sigmas if np.isfinite(config.negative_sigmas) else None)
         review = config.review_limits
         checks = peak_checks(fit, peak_list.names, review["detection"], review["max_inflation"], review["follow_correlation"],
                              review["follow_distance"])
+        if fit.set_to_zero is not None:  # said at the peak: where it was held at zero, and why
+            checks = [replace(check, remarks=check.remarks + (
+                f"held at zero in {max(100 * share, 1):.0f} % of the file: fitted clearly below zero there, so no such ion was found",))
+                if share > 0 else check for check, share in zip(checks, fit.set_to_zero)]
         evaluation = evaluate(fit, peak_list, isotope_threshold=config.isotope_threshold, blanked=config.blanked,
                               source_masses=[ion_mass(ion) for ion in config.source_ions], limits=config.limits,
                               min_cps=config.checks["independent_min_cps"], min_separation=config.checks["independent_min_separation"])
@@ -283,8 +288,10 @@ def process_file(raw_path, config, output_directory=None, report=None, turn=None
             from fairtof.report import write_report  # needs matplotlib, which is optional
 
             # Every unit mass with its fitted peaks, on a page of its own beside the report.
-            notes = ["not reported: formula cannot exist" if problem else "not to be trusted" if doubt else ""
-                     for problem, doubt in zip(problems, doubts)]
+            held = fit.set_to_zero if fit.set_to_zero is not None else np.zeros(len(problems))
+            notes = ["not reported: formula cannot exist" if problem else "not to be trusted" if doubt
+                     else "held at zero: fitted clearly below zero" if share >= 1.0 else ""
+                     for problem, doubt, share in zip(problems, doubts, held)]
             lost = {int(mass): float(share) for mass, share in zip(evaluation.unit_mass, evaluation.unit_misfit)}
             fits = write_fits(f"{stem}.fits.html", Path(raw_path).name,
                               unit_fits(fit, peak_list, satellites, tied, config.half_window, notes, lost), config.limits["misfit"])

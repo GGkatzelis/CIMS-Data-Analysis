@@ -122,6 +122,8 @@ radical_ions = true
 [fit]
 half_window = 4.0             # each peak is fitted over this many peak widths either side
 isotope_threshold = 1e-4      # isotope peaks down to this fraction of their main peak
+negative_sigmas = 3.0         # a peak fitted below zero by more than this many times its uncertainty is held at zero
+                              # and its neighbours are fitted without it (inf: negative signals stay as fitted)
 tie_listed_isotopes = true    # a table row that is an isotope peak of another row follows that row at the natural ratio
 
 [output]

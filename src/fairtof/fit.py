@@ -24,6 +24,7 @@ peak list.
 
 from __future__ import annotations
 
+import copy
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, replace
 
@@ -157,18 +158,45 @@ class PeakFitter:
                         c, d = max(a, other["first"]), min(b, other["last"])
                         other["tied"].append((k, c - other["first"], piece[c - lo : d - lo]))
         self.inflation = np.full(len(self.masses), np.nan)
+        self.absent = np.zeros(len(self.masses), dtype=bool)
         for group in self._groups:
-            group["solve"] = np.linalg.pinv(group["design"], rcond=1e-8)
-            self.inflation[group["members"]] = np.sqrt((group["solve"] ** 2).sum(axis=1) * (group["design"] ** 2).sum(axis=0))
-            # How much of each tied piece the group's peaks would otherwise pick up.
-            group["leak"] = [(k, group["solve"][:, at : at + len(v)] @ v) for k, at, v in group["tied"]]
-            # The same as matrices, one row per tied piece, so that `fit` needs no loop over the pieces.
-            group["tied_main"] = np.array([k for k, _, _ in group["tied"]], dtype=int)
-            group["tied_leak"] = np.array([leak for _, leak in group["leak"]]).reshape(len(group["tied"]), len(group["members"]))
-            pieces = np.zeros((len(group["tied"]), group["last"] - group["first"]))
-            for row, (_, at, values) in enumerate(group["tied"]):
-                pieces[row, at : at + len(values)] = values
-            group["tied_pieces"] = pieces
+            self._finish(group)
+
+    def _finish(self, group):
+        """Give a group what `fit` needs beside its matrix: the solution, and what the isotope peaks of lighter ions do in it."""
+        group["solve"] = np.linalg.pinv(group["design"], rcond=1e-8) if len(group["members"]) else np.zeros((0, group["last"] - group["first"]))
+        self.inflation[group["members"]] = np.sqrt((group["solve"] ** 2).sum(axis=1) * (group["design"] ** 2).sum(axis=0))
+        # How much of each tied piece the group's peaks would otherwise pick up.
+        group["leak"] = [(k, group["solve"][:, at : at + len(v)] @ v) for k, at, v in group["tied"]]
+        # The same as matrices, one row per tied piece, so that `fit` needs no loop over the pieces.
+        group["tied_main"] = np.array([k for k, _, _ in group["tied"]], dtype=int)
+        group["tied_leak"] = np.array([leak for _, leak in group["leak"]]).reshape(len(group["tied"]), len(group["members"]))
+        pieces = np.zeros((len(group["tied"]), group["last"] - group["first"]))
+        for row, (_, at, values) in enumerate(group["tied"]):
+            pieces[row, at : at + len(values)] = values
+        group["tied_pieces"] = pieces
+
+    def without(self, peaks):
+        """Return this fitter without the peaks at the indices ``peaks``: they are held at zero and the others are fitted without them.
+
+        The areas and uncertainties `fit` returns for them are zero, and so are their isotope peaks. The fitter itself
+        is left as it is; the groups that lose no peak are shared.
+        """
+        new = copy.copy(self)
+        new.absent, new.inflation = self.absent.copy(), self.inflation.copy()
+        new.absent[np.asarray(list(peaks), dtype=int)] = True
+        new._groups = []
+        for group in self._groups:
+            keep = ~new.absent[group["members"]]
+            if not keep.all():
+                group = dict(group, members=group["members"][keep], design=group["design"][:, keep])
+                new._finish(group)
+            new._groups.append(group)
+        return new
+
+    def groups(self):
+        """The indices of the peaks that are fitted together, one array per group, in order of mass."""
+        return [group["members"] for group in self._groups]
 
     def _place(self, masses, like=None):
         """Return position, FWHM (both in bins) and the first and last+1 bin of the fit window of peaks.
@@ -249,6 +277,7 @@ class PeakFitter:
         base = np.zeros(self.n_samples) if baseline is None else np.asarray(baseline, dtype=float)
         areas = np.full((len(spectra), len(self.masses)), np.nan)
         sigma = np.full_like(areas, np.nan)
+        areas[:, self.absent], sigma[:, self.absent] = 0.0, 0.0             # held at zero (`without`)
         for group in self._groups:  # in order of mass, so main peaks come before their isotope peaks
             members, first, last = group["members"], group["first"], group["last"]
             design, solve = group["design"], group["solve"]
@@ -341,6 +370,8 @@ class FileFit:
         calibration ions through which the mass axis passes (`masscal.follow`), or None.
     calibration_nodes, calibration_shifts : that local shift of the mass axis of each block
         (`masscal.Calibration`), arrays (n_blocks, n_nodes), or None.
+    set_to_zero : per peak, the share of the spectra in which it was held at zero because the fit gave it a
+        negative signal (`drop_negative`); None if negative signals were left as fitted.
     """
 
     time: np.ndarray
@@ -369,6 +400,7 @@ class FileFit:
     followed: np.ndarray = None
     calibration_nodes: np.ndarray = None
     calibration_shifts: np.ndarray = None
+    set_to_zero: np.ndarray = None
 
 
 def refine_shared_shape(raw, masses, calibrant_masses, peak_shape, isotope_peaks=None, block=10, model="power", search_ppm=300.0,
@@ -428,9 +460,31 @@ def refine_shared_shape(raw, masses, calibrant_masses, peak_shape, isotope_peaks
     return replace(peak_shape, model=shape_model)
 
 
+def drop_negative(fitter, mean, baseline, units_per_ion, sigmas):
+    """Return the fitter without the peaks that the mean spectrum of a block shows to be negative (`PeakFitter.without`).
+
+    A peak cannot hold fewer than no ions. One that is fitted below zero by more than ``sigmas`` times its
+    uncertainty is not there, and what it takes away its neighbours get too much. Of each group of peaks fitted
+    together the most clearly negative one is taken out and the block is fitted again, until none is left: taking
+    one out changes the others, so they are not all taken out at once. A peak that is negative within its
+    uncertainty stays as it is: it scatters around zero, and holding it at zero would make its average too large.
+    ``units_per_ion`` is that of the mean spectrum (of one spectrum, divided by the number of spectra).
+    """
+    while True:
+        areas, sigma = fitter.fit(mean, baseline, units_per_ion)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            score = areas[0] / sigma[0]
+        score = np.where(np.isfinite(score), score, 0.0)
+        worst = [int(members[np.argmin(score[members])]) for members in fitter.groups() if len(members)]
+        worst = [k for k in worst if score[k] < -sigmas]
+        if not worst:
+            return fitter
+        fitter = fitter.without(worst)
+
+
 def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=None, block=10, model="power",
              search_ppm=300.0, half_window=4.0, peak_shape=None, tied=None, reject_ppm=None, own_shape_masses=(), pooled_shape=False,
-             own_shape_lend=None, followed=None, width_masses=()):
+             own_shape_lend=None, followed=None, width_masses=(), negative_sigmas=None):
     """Turn a raw file into ions per second for every peak at ``masses``.
 
     The file is processed in blocks of ``block`` spectra. For each block the mean
@@ -453,6 +507,10 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
     ``followed`` holds (m/z, expected distance from the axis in ppm) of ions outside the mass range of
     the calibration ions through which the mass axis is made to pass (`masscal.follow`). The resolution
     measured on the ions of ``width_masses`` carries the resolution on out there (`peakshape.measure_peak_shape`).
+    With ``negative_sigmas`` a peak that is fitted negative by more than that many times its uncertainty is held
+    at zero and the others are fitted without it (`drop_negative`): in the whole file if the average of the file
+    shows it, in single blocks if their mean spectrum does. For that the file is read twice. The uncertainty of
+    such a peak stays that of the fit with it. None leaves negative signals as fitted.
     """
     all_masses = np.asarray(masses, dtype=float)
     tied = list(tied) if tied is not None else [None] * len(all_masses)
@@ -487,17 +545,52 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
     total, total_baseline, total_model = (np.zeros(raw.n_samples) for _ in range(3))
     bins = np.arange(raw.n_samples, dtype=float)
     reference = reference_masses = node_masses = None
+    zeroed = np.zeros(len(masses))
+
+    def measured(start, stop, mean):
+        """Mass axis and baseline of a block from its mean spectrum."""
+        calibrated = calibrate_spectrum(mean, calibrant_masses, first_guess, model, search_ppm, reject_ppm, followed)
+        return calibrated, measure_baseline(mean, calibrated.calibration, ions_per_unit=ions_per_unit(raw, stop - start))
+
+    known, never = {}, None
+    if negative_sigmas is not None:
+        # First the average of the whole file, where a peak that is not there shows best: the peaks it shows to be
+        # negative are held at zero in every block. The mass axis and baseline of each block are kept for the fit.
+        whole, whole_baseline, first, first_masses = np.zeros(raw.n_samples), np.zeros(raw.n_samples), None, None
+        for start in range(0, raw.n_spectra, block):
+            stop = min(start + block, raw.n_spectra)
+            mean = raw.spectra(start, stop).astype(float).mean(axis=0)
+            known[start] = calibrated, nodes_here = measured(start, stop, mean)
+            if first is None:
+                first = calibrated.calibration
+                first_masses = first.mass(bins)
+            position = np.asarray(calibrated.calibration.bin(first_masses), dtype=float)
+            position = np.where(np.isfinite(position), position, bins)
+            whole += (stop - start) * np.interp(position, bins, mean)
+            whole_baseline += (stop - start) * np.interp(position, bins, nodes_here.spectrum(raw.n_samples))
+        over_all = PeakFitter(masses, first, peak_shape.model, raw.n_samples, half_window, isotope_peaks)
+        never = drop_negative(over_all, whole / raw.n_spectra, whole_baseline / raw.n_spectra, raw.units_per_ion / raw.n_spectra,
+                              negative_sigmas).absent
     for start in range(0, raw.n_spectra, block):
         stop = min(start + block, raw.n_spectra)
         spectra = raw.spectra(start, stop).astype(float)
         mean = spectra.mean(axis=0)
-        calibrated = calibrate_spectrum(mean, calibrant_masses, first_guess, model, search_ppm, reject_ppm, followed)
+        calibrated, nodes_here = known.pop(start) if start in known else measured(start, stop, mean)
         axis_nodes.append(calibrated.calibration.nodes)
         axis_shifts.append(calibrated.calibration.shifts)
-        nodes_here = measure_baseline(mean, calibrated.calibration, ions_per_unit=ions_per_unit(raw, stop - start))
         baseline = nodes_here.spectrum(raw.n_samples)
         fitter = PeakFitter(masses, calibrated.calibration, peak_shape.model, raw.n_samples, half_window, isotope_peaks)
         areas, area_sigma = fitter.fit(spectra, baseline, raw.units_per_ion)
+        if negative_sigmas is not None:
+            # Then each block: a peak can also be clearly negative for a part of the file only.
+            reduced = fitter.without(np.flatnonzero(never & fitter.inside)) if never.any() else fitter
+            reduced = drop_negative(reduced, mean, baseline, raw.units_per_ion / len(spectra), negative_sigmas)
+            if reduced.absent.any():
+                with_it = area_sigma[:, reduced.absent]                   # what could have been told of it
+                fitter = reduced
+                areas, area_sigma = fitter.fit(spectra, baseline, raw.units_per_ion)
+                area_sigma[:, fitter.absent] = with_it
+            zeroed += len(spectra) * fitter.absent
         cps[start:stop] = areas * raw.counts_to_cps
         sigma[start:stop] = area_sigma * raw.counts_to_cps
         separation.append(fitter.separation)
@@ -518,6 +611,7 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
             target += weight * np.interp(position, bins, values)
     n = raw.n_spectra
     separation, inflation = np.median(separation, axis=0), np.median(inflation, axis=0)
+    zeroed = zeroed / n
     tied_to, tied_ratio = np.full(len(all_masses), -1), np.full(len(all_masses), np.nan)
     if not free.all():  # put the tied peaks back in their places
         def spread(values):
@@ -525,16 +619,17 @@ def fit_file(raw, masses, calibrant_masses, shape_masses=None, isotope_peaks=Non
             full[..., free] = values
             return full
 
-        cps, sigma, separation, inflation = spread(cps), spread(sigma), spread(separation), spread(inflation)
+        cps, sigma, separation, inflation, zeroed = spread(cps), spread(sigma), spread(separation), spread(inflation), spread(zeroed)
         for index, entry in enumerate(tied):
             if entry is not None:
                 main, ratio = entry
                 tied_to[index], tied_ratio[index] = main, ratio
                 cps[:, index], sigma[:, index] = ratio * cps[:, main], ratio * sigma[:, main]
-                separation[index], inflation[index] = separation[main], inflation[main]
+                separation[index], inflation[index], zeroed[index] = separation[main], inflation[main], zeroed[main]
     return FileFit(raw.time, all_masses, cps, sigma, separation, inflation,
                    peak_shape, np.array(residual), total / n, total_baseline / n, total_model / n,
                    reference, raw.counts_to_cps, raw.units_per_ion, calibrant_masses, np.array(starts),
                    np.asarray(node_masses), np.array(nodes), tied_to, tied_ratio,
                    np.array(parameters), np.array(located_bins), model, followed,
-                   np.array(axis_nodes) if followed is not None else None, np.array(axis_shifts) if followed is not None else None)
+                   np.array(axis_nodes) if followed is not None else None, np.array(axis_shifts) if followed is not None else None,
+                   zeroed if negative_sigmas is not None else None)

@@ -143,6 +143,14 @@ def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ion
                  "distance to the nearest fitted peak in peak widths (FWHM)")
         variable("peak_uncertainty_inflation", ("peak",), fit.inflation, "1",
                  "factor by which neighbouring peaks enlarge the uncertainty")
+        if fit.set_to_zero is not None:
+            variable("peak_set_to_zero", ("peak",), fit.set_to_zero, "1",
+                     "share of the spectra in which the peak was held at zero",
+                     comment="A peak cannot hold fewer than no ions. Where the fit gave a peak a signal below zero by more than "
+                             "fit.negative_sigmas times its uncertainty (judged on the mean of each block of spectra), the peak "
+                             "was held at zero and the other peaks were fitted without it. Its uncertainty there is that of the "
+                             "fit with it: what could have been told of it. A peak below zero within its uncertainty is left "
+                             "as fitted, so that averages of weak signals are not too large.")
         _text_variable(data, "peak_tied_to", "peak", [peak_list.names[k] if k >= 0 else "" for k in fit.tied_to],
                        "main peak this isotope peak is tied to at the natural isotope ratio; empty if fitted freely")
         if alternatives is not None:
