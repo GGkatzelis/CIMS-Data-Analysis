@@ -10,6 +10,7 @@ import base64
 import html
 import io
 from pathlib import Path
+from urllib.parse import quote
 
 import numpy as np
 
@@ -299,7 +300,7 @@ th{color:#666;font-weight:600} .n{text-align:right;font-variant-numeric:tabular-
 
 
 def write_report(path, title, fit, peak_list, evaluation, calibration_ions=(), unexplained=None, doubtful=None,
-                 candidates=(), selection=None, landing=""):
+                 candidates=(), selection=None, landing="", fits=""):
     """Write the quality report of one file as HTML; return the path.
 
     ``title`` names the raw file. ``calibration_ions`` are the formulas of the
@@ -310,6 +311,8 @@ def write_report(path, title, fit, peak_list, evaluation, calibration_ions=(), u
     that were offered as calibration ions and which of them qualified. ``landing``
     (from `overview.landing_html`) is the first screen: what the file provides, in the
     form that is the same for every file; with it the table of all checks is folded.
+    ``fits`` names the page beside the report that shows every unit mass with its fitted
+    peaks (`fitpage.write_fits`); the report links to it.
     """
     plt = _pyplot()
     ev = evaluation
@@ -364,6 +367,8 @@ def write_report(path, title, fit, peak_list, evaluation, calibration_ions=(), u
                + image(_figure_examples(plt, fit, ev, peak_list), "Measured and fitted spectrum at six unit masses")
                + "<p class=sub>Shown are the three strongest unit masses with listed peaks and the three with the most signal "
                "not reproduced, in order of mass. Vertical lines: listed peaks.</p>"
+               + (f'<p><a href="{quote(fits)}">Every unit mass with the fitted peak of each formula</a> (a page of its own beside this report).</p>'
+                  if fits else "")
                + "<details open><summary>Table: unit masses with listed peaks and the most signal not reproduced</summary><div class=wrap>"
                + _table(["m/z", "signal (cps)", "not reproduced (%)", "not reproduced (cps)", "net left over (%)"],
                         [(f"{ev.unit_mass[k]:.0f}", f"{ev.unit_signal[k]:.3g}", f"{ev.unit_misfit[k] * 100:.1f}", f"{lost[k]:.3g}",

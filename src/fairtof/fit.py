@@ -268,6 +268,35 @@ class PeakFitter:
             sigma[:, members] = np.sqrt(variance)
         return areas, sigma
 
+    def own_piece(self, k):
+        """Return (first bin, values) of peak ``k`` alone with unit area, without its isotope peaks; None if it is not fitted.
+
+        With `isotope_piece` this takes the fitted spectrum of `model` apart, to show each peak on its own.
+        """
+        if not self.inside[k]:
+            return None
+        position, fwhm, low, high = self._place(self.masses[k : k + 1])
+        return int(low[0]), self._unit_peak(float(self.masses[k]), float(position[0]), float(fwhm[0]), int(low[0]), int(high[0]))
+
+    def isotope_piece(self, k, mass, ratio):
+        """Return (first bin, values) of the isotope peak of peak ``k`` at ``mass``, per unit area of that peak; None if it lies off the bin axis.
+
+        The same peak as the fit uses: with the shape and width of its ion where the ion lends them, and as high as
+        the ratio says where it does not (see `__init__`).
+        """
+        if not self.inside[k]:
+            return None
+        limit = self._peak_shape.lend_limit(self.masses[k]) if hasattr(self._peak_shape, "lend_limit") else None
+        like = float(self.masses[k]) if limit is not None and ratio >= limit else float(mass)
+        position, fwhm, low, high = self._place(np.array([mass], dtype=float), np.array([like]))
+        low, high = max(int(low[0]), 0), min(int(high[0]), self.n_samples)
+        if high <= low:
+            return None
+        piece = ratio * self._unit_peak(float(mass), float(position[0]), float(fwhm[0]), low, high, like=like)
+        if limit is not None and not ratio >= limit:
+            piece = piece * self._height_ratio(self.masses[k], mass)
+        return low, piece
+
     def model(self, areas):
         """Return the fitted spectrum (without baseline) for one row of ``areas``, isotope peaks included."""
         areas = np.nan_to_num(np.asarray(areas, dtype=float))

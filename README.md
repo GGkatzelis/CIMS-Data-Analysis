@@ -30,6 +30,7 @@ raw file these files are written:
 | `<raw name>.fairtof.evaluation.csv` | Quality numbers per peak: measured position and width of strong separate peaks, share of the signal the fit does not reproduce, scatter against counting uncertainty |
 | `fairtof_runs.csv` | Run log: one line per processed file with the number of spectra and their time resolution, the peaks fitted and the seconds it took, to follow speeds over versions and settings |
 | `fairtof_history_<instrument>.csv` | One line of quality numbers per processed file (resolution, baseline, calibration, calibration ions used ...). Each file is compared with the 20 files measured before it; what is unusual for the instrument is reported as a check |
+| `<raw name>.fairtof.fits.html` | With `--report`: every unit mass with listed peaks as a picture of its own, over the range of the fit: the file average, the fitted peak of each formula, their sum, and a line at the mass of each formula |
 | `<raw name>.fairtof.report.html` | With `--report` (needs matplotlib): the checks of mass calibration, mass assignment, peak shape, peak fit, baseline, uncertainty and isotope ratios, with figures |
 
 `fairtof view` (needs PyQt6 and matplotlib: `pip install -e .[viewer]`) opens a result file in a window; without a file
@@ -141,6 +142,7 @@ file is fit for delivery.
 | `src/fairtof/extend.py` | Proposal for a longer peak list: candidates from the table and the ion library, each tried and kept only if the fit is better with it |
 | `src/fairtof/extend_report.py` | Reports of a proposal and of proposals across files (HTML), problems first |
 | `src/fairtof/identity.py` | Which ion a peak is: measured position and isotope ratio against the listed ion and the other library ions at its place |
+| `src/fairtof/fitpage.py` | Every unit mass of a file with the fitted peak of each formula, as one page (HTML) |
 | `src/fairtof/overview.py` | What a result file provides, in a fixed form: the first screen of the report and one page over many files |
 | `src/fairtof/library.py` | Library of known ions: the reference in which left-over signal is looked up |
 | `src/fairtof/diagnostics.py` | Review of a fitted file: unexplained signal, doubtful peaks |

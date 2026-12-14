@@ -278,12 +278,19 @@ def process_file(raw_path, config, output_directory=None, report=None, turn=None
                             write_peak_checks(f"{stem}.peak_checks.csv", checks, alternatives, identities),
                             write_evaluation(f"{stem}.evaluation.csv", evaluation))
         if config.report if report is None else report:
+            from fairtof.fitpage import unit_fits, write_fits
             from fairtof.overview import file_summary, landing_html
             from fairtof.report import write_report  # needs matplotlib, which is optional
 
-            review_files += (write_report(f"{stem}.report.html", Path(raw_path).name, fit, peak_list, evaluation,
-                                          calibration_ions, unexplained, checks, names, selection,
-                                          landing_html(file_summary(target))),)
+            # Every unit mass with its fitted peaks, on a page of its own beside the report.
+            notes = ["not reported: formula cannot exist" if problem else "not to be trusted" if doubt else ""
+                     for problem, doubt in zip(problems, doubts)]
+            lost = {int(mass): float(share) for mass, share in zip(evaluation.unit_mass, evaluation.unit_misfit)}
+            fits = write_fits(f"{stem}.fits.html", Path(raw_path).name,
+                              unit_fits(fit, peak_list, satellites, tied, config.half_window, notes, lost), config.limits["misfit"])
+            review_files += (fits, write_report(f"{stem}.report.html", Path(raw_path).name, fit, peak_list, evaluation,
+                                                calibration_ions, unexplained, checks, names, selection,
+                                                landing_html(file_summary(target)), fits.name))
         residual = fit.calibration_residual_ppm
         worst = float(np.nanmax(np.abs(residual))) if np.any(np.isfinite(residual)) else float("nan")
         step = float(np.median(np.diff(fit.time)) / np.timedelta64(1, "s")) if len(fit.time) > 1 else float("nan")
