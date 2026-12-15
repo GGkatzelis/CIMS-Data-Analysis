@@ -240,3 +240,38 @@ def test_a_shared_shape_with_wings_too_high_is_corrected_from_the_left_over_of_s
     assert same.model is start.model                                                    # too few separate peaks: left as it is
     kept = replace(start, model=PeakShapeModel([40.0, 180.0], [high, high], [2200.0, 2200.0], own={m: (high, 2200.0) for m in raw.MASSES}))
     assert refine_shared_shape(raw, raw.MASSES, calibrants, kept, model="sqrt").model is kept.model   # peaks with a shape of their own take no part
+
+
+class PeaksWithFarWings(ManyPeaks):
+    """Peaks whose shape keeps 0.3 % of its height from 3.5 to 5 peak widths on either side."""
+    TRUE = PeakShape(DEFAULT_GRID, GAUSSIAN.values + 0.003 * (np.abs(DEFAULT_GRID) > 3.5), np.zeros_like(DEFAULT_GRID), 1)
+
+    def __init__(self):
+        super().__init__()
+        clean, bins = np.full(N, 0.02), np.arange(N)
+        for mass in self.masses:
+            position = float(CAL.bin(mass))
+            fwhm = float(CAL.bin(mass + mass / 4400.0) - CAL.bin(mass - mass / 4400.0))
+            near = slice(int(position - 6 * fwhm), int(position + 6 * fwhm))
+            clean[near] += 5e4 * self.TRUE((bins[near] - position) / fwhm) / (fwhm * self.TRUE.area_per_height)
+        self._clean = clean
+
+
+def test_beyond_where_peaks_are_fitted_the_shared_shape_takes_the_signal_as_it_is():
+    # Found on real data: the shape is known to 5 peak widths, a peak is fitted to 4. Out there the left-over is the
+    # whole signal; added as a correction in every round it grew to several times what the peaks hold there.
+    from fairtof.fit import refine_shared_shape
+    from fairtof.peakshape import PeakShapeResult
+    raw = PeaksWithFarWings()
+    start = PeakShapeResult(PeakShapeModel([40.0, 180.0], [GAUSSIAN, GAUSSIAN], [2200.0, 2200.0]), GAUSSIAN, [], np.array([]), np.array([]), None)
+    calibrants = raw.MASSES[::4]
+    once = refine_shared_shape(raw, raw.MASSES, calibrants, start, model="sqrt", rounds=1).model.shape(100.0)
+    often = refine_shared_shape(raw, raw.MASSES, calibrants, start, model="sqrt", rounds=5).model.shape(100.0)
+    outside, wing = (np.abs(DEFAULT_GRID) > 4.15) & (np.abs(DEFAULT_GRID) < 4.9), (np.abs(DEFAULT_GRID) > 3.6) & (np.abs(DEFAULT_GRID) < 3.9)
+    for shape in (once, often):
+        assert shape.values[outside] == pytest.approx(0.003, abs=0.0006)      # what the peaks hold there, after one round or five
+        assert shape.values[wing] == pytest.approx(0.003, abs=0.0006)         # inside, the left-over is added as before
+    assert often.area_per_height == pytest.approx(raw.TRUE.area_per_height, rel=0.003)
+    assert np.abs(often.values - raw.TRUE.values)[np.abs(DEFAULT_GRID) > 3.6].max() < 0.0015   # no step where the fitted part ends
+    narrow = refine_shared_shape(raw, raw.MASSES, calibrants, start, model="sqrt", half_window=3.0, rounds=5).model.shape(100.0)
+    assert narrow.values[outside] == pytest.approx(0.003, abs=0.0006)         # the same where peaks are fitted less far out

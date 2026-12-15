@@ -421,6 +421,12 @@ def refine_shared_shape(raw, masses, calibrant_masses, peak_shape, isotope_peaks
     drops out of the median. Repeated up to ``rounds`` times, until the correction is
     below ``settled`` of the peak height everywhere. Returns ``peak_shape`` unchanged
     if fewer than ``min_profiles`` profiles are found.
+
+    The shape is known further out than a peak is fitted (``half_window`` peak widths).
+    Out there the fit puts nothing of the peak, so the left-over is all of its signal
+    and no correction to what the shape holds: the shape takes that signal as it is,
+    the median over the same peaks. (Added like a correction it would grow with every
+    round, and with it the area of every peak.)
     """
     shape_model = peak_shape.model
     grid, masses = shape_model.grid, np.asarray(masses, dtype=float)
@@ -436,8 +442,9 @@ def refine_shared_shape(raw, masses, calibrant_masses, peak_shape, isotope_peaks
     bins = np.arange(raw.n_samples, dtype=float)
     ordinary = np.array([shape_model._own(float(mass)) is None for mass in masses], dtype=bool)
     centre = int(np.argmin(np.abs(grid)))
+    beyond = np.abs(grid) > half_window          # where no peak is fitted
     for _ in range(rounds):
-        shared, profiles = shape_model.shapes[0], []
+        shared, profiles, wholes = shape_model.shapes[0], [], []
         for mean, calibration, baseline, count in prepared:
             fitter = PeakFitter(masses, calibration, shape_model, raw.n_samples, half_window, isotope_peaks)
             areas = fitter.fit(mean, baseline, raw.units_per_ion)[0][0]
@@ -447,11 +454,16 @@ def refine_shared_shape(raw, masses, calibrant_masses, peak_shape, isotope_peaks
                 chosen = ordinary & fitter.inside & (fitter.separation >= min_separation) & (areas * count / raw.units_per_ion >= min_ions)
             for k in np.flatnonzero(chosen):
                 height = areas[k] / (fwhm[k] * shared.area_per_height)
-                profiles.append(np.interp(position[k] + grid * fwhm[k], bins, left_over) / height)
+                at = position[k] + grid * fwhm[k]
+                profiles.append(np.interp(at, bins, left_over) / height)
+                first, own = fitter.own_piece(k)  # the peak as fitted, with a bin of nothing on either side
+                wholes.append(profiles[-1] + np.interp(at, first - 1 + np.arange(len(own) + 2), np.concatenate(([0.0], areas[k] * own, [0.0])),
+                                                       left=0.0, right=0.0) / height)
         if len(profiles) < min_profiles:
             break
         correction = np.median(profiles, axis=0)
-        values = np.clip(shared.values + correction, 0.0, None)
+        values = np.where(beyond, np.median(wholes, axis=0), shared.values + correction).clip(0.0)
+        correction = np.where(beyond, 0.0, correction)
         new = PeakShape(grid, values / values[centre], shared.spread, len(profiles))
         shape_model = PeakShapeModel(shape_model.masses, [new] * len(shape_model.masses), shape_model.resolutions, shape_model.own,
                                      shape_model.lend_from)
