@@ -53,7 +53,7 @@ def _safe_name(name, taken):
 
 
 def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ions=None, selection=None, candidates=None,
-                 evaluation=None, unexplained=None, alternatives=None, identities=None, formula_problems=None):
+                 evaluation=None, unexplained=None, alternatives=None, identities=None, formula_problems=None, neighbour_uncertainty=None):
     """Write the NetCDF result file for one raw file and return its path.
 
     ``alternatives`` are, for each peak, the other ions of the ion library that it
@@ -143,6 +143,16 @@ def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ion
                  "distance to the nearest fitted peak in peak widths (FWHM)")
         variable("peak_uncertainty_inflation", ("peak",), fit.inflation, "1",
                  "factor by which neighbouring peaks enlarge the uncertainty")
+        if neighbour_uncertainty is not None:
+            share, values = neighbour_uncertainty
+            variable("peak_neighbour_uncertainty", ("peak",), values, "s-1",
+                     "what the flanks of the peaks beside it leave open of the file mean of the peak", flank_share=float(share),
+                     comment="The peak shape is not exact: beside a peak the fit is off by a share of the signal fitted there "
+                             "(flank_share, measured in this file as the share that 68 % of such places stay below). This is that "
+                             "share of the signal of the other peaks fitted within 1.5 peak widths of the peak: zero for a peak "
+                             "that stands alone, large for a small peak under the flank of a much larger one. It is not part of "
+                             "cps_uncertainty, which is from ion counting alone, and it is no scatter in time: it is the same "
+                             "share of the neighbours in every spectrum.")
         if fit.set_to_zero is not None:
             variable("peak_set_to_zero", ("peak",), fit.set_to_zero, "1",
                      "share of the spectra in which the peak was held at zero",

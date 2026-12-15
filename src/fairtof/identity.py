@@ -32,6 +32,7 @@ tested is said, not guessed.
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -211,6 +212,52 @@ def flank_misfit(fit, left_over, masses, mean, free, distance=1.5, min_places=5)
             if probe is not None and probe[3] > 0 and probe[2] < 1e-3 * probe[3]:
                 shares.append(abs(probe[1]) / probe[3])
     return float(np.percentile(shares, 68.0)) if len(shares) >= min_places else 0.0
+
+
+def neighbour_uncertainty(fit):
+    """Return (share, values): what the flanks of the peaks beside it leave open of each peak, in ions per second.
+
+    The peak shape is not exact, and beside a peak the fit is off by a share of the
+    signal fitted there; ``share`` is that share as this file shows it (`flank_misfit`).
+    A peak that lies under the flank of others cannot be known better than that share of
+    their signal under it (the fitted signal within 1.5 peak widths of its place, less
+    its own): the value of the peak. It is zero for a peak that stands alone and can be
+    several times the peak itself beside a much larger one. It says nothing about the
+    counting uncertainty, which `fit_file` gives, and is no scatter in time: it is the
+    same in every spectrum, as a share of the neighbours.
+
+    A listed isotope peak that is tied has the value of its main peak times its ratio.
+    nan for a peak outside the recorded range. ``share`` is 0.0, and so are all values,
+    where the file holds too few places to measure it.
+    """
+    masses, tied_to = np.asarray(fit.masses, dtype=float), np.asarray(fit.tied_to)
+    with np.errstate(invalid="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        mean = np.nan_to_num(np.nanmean(fit.cps, axis=0))
+    left_over = LeftOver(fit)
+    share = flank_misfit(fit, left_over, masses, mean, (tied_to < 0) & (mean > 0))
+    values = np.full(len(masses), np.nan)
+    for k in np.flatnonzero(tied_to < 0):
+        probe = left_over.at(masses[k])
+        if probe is None:
+            continue
+        shape = fit.peak_shape.model.shape(round(masses[k]))
+        inner = np.abs(shape.grid) <= 1.5                  # the part of the peak itself within that distance
+        inside = float(np.sum((shape.values[inner][1:] + shape.values[inner][:-1]) * np.diff(shape.grid[inner])) / 2.0) / shape.area_per_height
+        values[k] = share * max(probe[3] * fit.counts_to_cps - inside * max(mean[k], 0.0), 0.0)
+    for k in np.flatnonzero(tied_to >= 0):
+        main = int(tied_to[k])
+        if mean[main] > 0 and np.isfinite(values[main]):
+            values[k] = values[main] * mean[k] / mean[main]
+    return share, values
+
+
+def neighbour_remark(mean, value, share, detection=3.0):
+    """Return the remark for a peak that is smaller than ``detection`` times what its neighbours leave open, else ""."""
+    if not (np.isfinite(value) and value > 0 and 0 < mean < detection * value):
+        return ""
+    return (f"not separable from the larger peaks beside it: the fit reproduces their flanks to {100 * share:.2g} % of the signal there, "
+            f"which is {value:.2g} ions per second at this peak")
 
 
 def fitted_position(fit, masses, mean, k, free, reach=3.0, span=1.0, steps=41, placed=None):

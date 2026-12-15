@@ -123,7 +123,8 @@ class Result:
                       "scatter_over_uncertainty": "peak_scatter_over_uncertainty", "position_measured": "peak_position_measured",
                       "position_uncertainty": "peak_position_uncertainty", "isotope_ratio": "peak_isotope_ratio",
                       "isotope_ratio_uncertainty": "peak_isotope_ratio_uncertainty",
-                      "isotope_ratio_expected": "peak_isotope_ratio_expected", "isotope_step": "peak_isotope_step"}
+                      "isotope_ratio_expected": "peak_isotope_ratio_expected", "isotope_step": "peak_isotope_step",
+                      "neighbour_uncertainty": "peak_neighbour_uncertainty"}
             self.peak = {key: numbers(name) if name in names else np.full(n, np.nan) for key, name in fields.items()}
 
             passed = numbers("check_passed")
@@ -221,6 +222,7 @@ class Result:
             ("Fitted", f"tied to {self.tied_to[k]} at the natural isotope ratio" if self.tied_to[k] else "freely"),
             ("Nearest fitted peak", number(peak["separation"][k], ".2f", " peak widths away")),
             ("Uncertainty enlarged by neighbours", number(peak["inflation"][k], ".2f", " times")),
+            ("Left open by the flanks of the peaks beside it", number(peak["neighbour_uncertainty"][k], ".2g", " ions per second")),
             ("Signal not reproduced by the fit", number(100 * peak["share_not_reproduced"][k], ".1f", " %")),
             ("Net signal left over", number(100 * peak["share_left_over"][k], "+.1f", " %")),
             ("Baseline under the peak", number(100 * peak["baseline_share"][k], ".2g", " % of its signal")),

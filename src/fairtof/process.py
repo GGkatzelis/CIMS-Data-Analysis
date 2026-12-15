@@ -18,7 +18,7 @@ from fairtof.diagnostics import echo_check, find_echo, peak_checks, unexplained_
 from fairtof.evaluation import delivery_status, evaluate, formula_check
 from fairtof.export import write_evaluation, write_peak_checks, write_result, write_unexplained
 from fairtof.fit import fit_file
-from fairtof.identity import identify, isotope_check
+from fairtof.identity import identify, isotope_check, neighbour_remark, neighbour_uncertainty
 from fairtof.history import compare, history_path, log_run, read_history, summary, update_history
 from fairtof.io import TofDaqFile
 from fairtof.library import read_library
@@ -263,6 +263,9 @@ def process_file(raw_path, config, output_directory=None, report=None, turn=None
                                  "of the signal its formula needs")
         checks = [replace(check, remarks=check.remarks + ("not to be trusted: " + "; ".join(doubt),)) if doubt else check
                   for check, doubt in zip(checks, doubts)]
+        open_share, left_open = neighbour_uncertainty(fit)  # said at a peak that is small beside what its neighbours leave open
+        checks = [replace(check, remarks=check.remarks + (remark,)) if remark else check for check, remark in
+                  zip(checks, (neighbour_remark(m, v, open_share, review["detection"]) for m, v in zip(mean_cps, left_open)))]
         problems = formula_problems(config, peak_list)
         evaluation.checks.append(formula_check(peak_list.names, problems, mean_cps))
         with turn:
@@ -271,7 +274,7 @@ def process_file(raw_path, config, output_directory=None, report=None, turn=None
                 record = history_path(target.parent, config.instrument)
                 evaluation.checks.extend(compare(numbers, start, read_history(record), Path(raw_path).name, config.changed))
             write_result(target, raw, fit, peak_list, config, checks, calibration_ions, selection, names, evaluation, unexplained,
-                         alternatives, identities, problems)
+                         alternatives, identities, problems, (open_share, left_open))
             if config.history:
                 update_history(record, Path(raw_path).name, start, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                                f"fairtof {fairtof.__version__}", numbers)
