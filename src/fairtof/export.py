@@ -226,7 +226,8 @@ def write_result(path, raw, fit, peak_list, config, checks=None, calibration_ion
                  "baseline of each block in ions per bin and spectrum; between the nodes it is interpolated on the bin axis")
         # File averages on the bin axis of the first block, for a look at the fit of any peak.
         data.createDimension("bin", len(fit.mean_spectrum))
-        data.counts_to_cps = float(fit.counts_to_cps / fit.units_per_ion)
+        # The values below are stored in ions; counts_to_cps of the raw file is per unit of the raw spectrum.
+        data.counts_to_cps = float(fit.counts_to_cps * fit.units_per_ion)
         for name, values, text in [("average_spectrum", fit.mean_spectrum, "measured signal"),
                                    ("average_baseline", fit.mean_baseline, "baseline"),
                                    ("average_fit", fit.mean_model, "fitted peaks, isotope peaks included, without baseline")]:

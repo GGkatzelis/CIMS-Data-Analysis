@@ -3,9 +3,13 @@ rebuilt from it (the part each peak has in the signal) agrees with what was put 
 import netCDF4
 import numpy as np
 import pytest
-from conftest import RESULT_IONS
+import h5py
+from conftest import RESULT_IONS, RESULT_SETTINGS, RESULT_TABLE
+
+from fairtof.config import load_config
 
 from fairtof.peaklist import ion_mass, isotope_peaks
+from fairtof.process import process_file
 from fairtof.results import Result
 
 SPECTRUM_SECONDS = 857252 * 35000e-9
@@ -138,3 +142,21 @@ def test_a_file_without_the_later_additions_is_still_read(result_file, tmp_path)
         result.window(58.5, 59.5)
     with pytest.raises(ValueError, match="does not hold the mass axis"):
         result.mass_axis(0)
+
+
+def test_the_averages_are_in_ions_per_second_whatever_the_recorder_stores_for_one_ion(tmp_path, write_raw_file, result):
+    """The same spectra recorded with four units per ion give the same averages (the test files have one unit per ion)."""
+    (tmp_path / "table.csv").write_text(RESULT_TABLE, encoding="latin1")
+    (tmp_path / "settings.toml").write_text(RESULT_SETTINGS, encoding="utf-8")
+    raw = write_raw_file(tmp_path / "2024.01.01-00h00m00s.h5", [(ion_mass(ion), float(n)) for ion, n in RESULT_IONS.items()], writes=3, seed=5)
+    with h5py.File(raw, "r+") as h5:
+        h5["FullSpectra/TofData"][...] = h5["FullSpectra/TofData"][...] * 4.0
+        h5["FullSpectra"].attrs["Single Ion Signal"] = np.array([0.4], dtype="f4")
+    other = Result.open(process_file(raw, load_config(tmp_path / "settings.toml"), tmp_path / "out").result)
+    assert other.mean_cps == pytest.approx(result.mean_cps, rel=1e-5, abs=1e-6, nan_ok=True)
+    here, there = other.window(108.7, 109.6), result.window(108.7, 109.6)
+    for name in ("Cresol_109", "C8H13_109"):
+        assert here.parts[name].sum() == pytest.approx(other.mean_cps[other.index(name)], rel=1e-3)
+    assert here.fit.sum() == pytest.approx(sum(here.parts.values()).sum(), rel=2e-3)      # was 16 times too small
+    assert here.fit == pytest.approx(there.fit, rel=1e-4, abs=1e-6) and here.signal == pytest.approx(there.signal, rel=1e-4, abs=1e-6)
+    assert here.baseline.mean() == pytest.approx(0.05 / SPECTRUM_SECONDS, rel=0.1)
